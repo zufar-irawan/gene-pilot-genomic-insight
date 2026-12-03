@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends
 # from app import models
 # from app import schemas
 
-from app import services
+# from app import services
 
 router = APIRouter(
     prefix="/analyse",
@@ -14,8 +14,4 @@ router = APIRouter(
 
 @router.post("/")
 def analyse():
-    services.service1
-    services.service2_seq
-    services.service2_phy
-    services.service3
     return 0

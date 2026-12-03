@@ -1,4 +1,5 @@
 import nucleotide_analysis as service1
+import content_percentage as service1_cp
 import sequence_description as service2_seq
 import phylogenetic_tree as service2_phy
 import literature_retrieval as service3

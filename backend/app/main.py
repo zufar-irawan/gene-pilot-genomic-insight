@@ -2,12 +2,14 @@ from fastapi import FastAPI
 
 from app.routes import analyse
 
+from services import service1_cp
+
 app = FastAPI(
-    title="App Mahasiswa"
+    title="App Gene Pilot"
 )
 
 app.include_router(analyse.router)
 
 @app.get("/")
 def root():
-    return {"message": "API Telah berjalan"}
+    return {"message": service1_cp.hitung_atgc_konten(25, 30, 12, 20)}
