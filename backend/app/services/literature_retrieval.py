@@ -9,6 +9,7 @@ from app.config import settings
 Entrez.email = settings.ENTREZ_EMAIL
 Entrez.tool = "GenePilot"
 
+# Parameter kata-kata yang umum
 NOISE = {
     "complete", "partial", "genome", "genomic", "sequence", "cds", "mrna",
     "dna", "rna", "clone", "strain", "isolate", "chromosome", "contig",
@@ -17,24 +18,21 @@ NOISE = {
     "transcript", "shotgun", "whole", "ribosomal", "x1", "x2", "like",
 }
 
-
 # BLAST
 def blast_to_accession(blast_record):
-    """Ambil accession dari alignment BLAST terbaik."""
+    # Ambil accession dari alignment BLAST terbaik.
     if not blast_record.alignments or not blast_record.alignments[0].hsps:
         raise RuntimeError("Tidak ada hit BLAST.")
 
     top = blast_record.alignments[0]
     hsp = top.hsps[0]
     identity = hsp.identities / hsp.align_length * 100
-    print(f"    Hit teratas : {top.accession} | E-value={hsp.expect:.2e} "
-          f"| identity={identity:.1f}%")
     return top.accession
 
 
 # Entrez Definition
 def get_definition(accession):
-    """Ambil definisi dan organisme dari GenBank berdasarkan accession."""
+    # Ambil definisi dan organisme dari GenBank berdasarkan accession.
     handle = Entrez.efetch(
         db="nucleotide", id=accession, rettype="gb", retmode="text"
     )
@@ -52,7 +50,6 @@ def get_definition(accession):
 
 # Build Query
 def build_query(definition: str, organism: str, max_terms=4) -> str:
-    """Susun query PubMed: organisme AND (kata kunci dari definisi)."""
     # buang nama organisme dari definisi agar tersisa nama gen/produk
     if organism:
         text = re.sub(re.escape(organism), " ", definition, flags=re.IGNORECASE)
@@ -77,14 +74,12 @@ def build_query(definition: str, organism: str, max_terms=4) -> str:
         parts.append(f"({kw})")
 
     query = " AND ".join(parts)
-    print(f"[3] Query PubMed: {query}")
     return query
 
 
 # PubMed
 def search_pubmed(query: str, retmax=10):
-    """esearch -> daftar PMID, lalu efetch -> metadata artikel."""
-    print("[4] Mencari di PubMed...")
+    # esearch -> daftar PMID, lalu efetch -> metadata artikel.
     handle = Entrez.esearch(
         db="pubmed", term=query, retmax=retmax, sort="relevance"
     )
@@ -96,7 +91,7 @@ def search_pubmed(query: str, retmax=10):
     if not ids:
         return []
 
-    time.sleep(0.34)  # patuhi rate limit NCBI
+    time.sleep(0.34)  # rate limit NCBI
     handle = Entrez.efetch(
         db="pubmed", id=",".join(ids), retmode="xml"
     )
@@ -122,14 +117,12 @@ def search_pubmed(query: str, retmax=10):
 
 
 # Main
-def sequence_to_literature(blast_record, definition=None, organism=None,
-                           retmax=10):
-    """
-    Cari literatur PubMed dari hasil BLAST.
-
-    Kalau `definition` dan `organism` sudah tersedia (mis. dari seq_desc),
-    keduanya dipakai langsung sehingga tidak perlu fetch GenBank lagi.
-    """
+def sequence_to_literature(
+    blast_record, 
+    definition=None, 
+    organism=None,
+    retmax=10
+):
     accession = blast_to_accession(blast_record)
 
     if not definition or not organism:
