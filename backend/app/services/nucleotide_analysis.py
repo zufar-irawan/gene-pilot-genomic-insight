@@ -22,9 +22,9 @@ def analisis_atgc(dna):
             jumlah_c += 1
     output = {
         "jumlah_a": jumlah_a, 
-        "jumlah_t": jumllah_t,
+        "jumlah_t": jumlah_t,
         "jumlah_g": jumlah_g,
-        "jumlah-c": jumlah_c,
+        "jumlah_c": jumlah_c,
         "panjang_dna": len(dna),
     }
-    return json.dumps(output)
+    return output
