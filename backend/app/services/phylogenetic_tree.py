@@ -1,7 +1,4 @@
 # Raynan
-# Raynan
-# Service 2: Phylogenetic Tree
-# Alur: BLAST -> saring hit -> kumpulkan sekuens -> MAFFT -> validasi -> IQ-TREE -> parse Newick
 import re
 import shutil
 import subprocess
@@ -9,36 +6,34 @@ import tempfile
 from pathlib import Path
 
 from Bio import AlignIO, Phylo
-from Bio.Blast import NCBIWWW, NCBIXML
 
-# ---------- Parameter (bisa diubah, catat alasannya di laporan) ----------
-MIN_IDENTITY = 0.80      # identity minimal (0-1)
-MIN_COVERAGE = 0.70      # query coverage minimal (0-1)
-MAX_EVALUE = 1e-10
-MAKS_HIT = 20            # jumlah hit maksimal untuk pohon
+from app.config import settings
+from app.services.common.blast import jalankan_blast
+
+# Parameter
+MIN_IDENTITY = 0.80      # minimal 80% identitas HSP
+MIN_COVERAGE = 0.70      # minimal 70% query tercover
+MAX_EVALUE = 1e-10       # ambang signifikansi statistik
+MAKS_HIT = 20            # maksimal sequence pembanding
 MAKS_PER_SPESIES = 1     # hindari banyak strain yang hampir identik
 MIN_SEKUENS = 4          # di bawah ini pohon tidak bermakna / bootstrap gagal
-BOOTSTRAP = 1000
+BOOTSTRAP = 1000         # jumlah replikasi ultrafast bootstrap IQ-TREE
 
-
-def jalankan_blast(dna, hitlist_size=50):
-    """BLAST remote ke NCBI. Lambat, jalankan sebagai background job."""
-    handle = NCBIWWW.qblast(
-        program="blastn", database="nt", sequence=dna, hitlist_size=hitlist_size
-    )
-    return NCBIXML.read(handle)
-
-
+# Mengambil nama spesies
 def _nama_spesies(hit_def):
     # Heuristik sederhana: dua kata pertama = genus + spesies
     teks = re.sub(r"^(PREDICTED|UNVERIFIED):\s*", "", hit_def.strip())
     return " ".join(teks.split()[:2])
 
-
-def saring_hit(blast_record, min_identity=MIN_IDENTITY, min_coverage=MIN_COVERAGE,
-               max_evalue=MAX_EVALUE, maks_hit=MAKS_HIT,
-               maks_per_spesies=MAKS_PER_SPESIES):
-    """Pilih hit yang layak. Pakai HSP terbaik tiap hit."""
+# Menyaring hasil blast
+def saring_hit(
+    blast_record, 
+    min_identity=MIN_IDENTITY, 
+    min_coverage=MIN_COVERAGE,
+    max_evalue=MAX_EVALUE, 
+    maks_hit=MAKS_HIT,
+    maks_per_spesies=MAKS_PER_SPESIES
+):
     kandidat = []
     for aln in blast_record.alignments:
         hsp = aln.hsps[0]
@@ -52,7 +47,6 @@ def saring_hit(blast_record, min_identity=MIN_IDENTITY, min_coverage=MIN_COVERAG
             "identity": round(identity, 4),
             "coverage": round(coverage, 4),
             "evalue": hsp.expect,
-            # bagian subjek yang ter-align, sudah searah dengan query
             "sekuens": hsp.sbjct.replace("-", "").upper(),
         })
 
@@ -67,24 +61,30 @@ def saring_hit(blast_record, min_identity=MIN_IDENTITY, min_coverage=MIN_COVERAG
             break
     return terpilih
 
-
+# Menulis input untuk MAFFT
 def tulis_fasta(dna, hit, path):
     with open(path, "w") as f:
         f.write(f">QUERY\n{dna}\n")
         for h in hit:
             f.write(f">{h['accession']}\n{h['sekuens']}\n")
 
-
+# Menjalankan MAFFT
 def jalankan_mafft(fasta_in, fasta_out):
+    exe = settings.MAFFT_PATH or shutil.which("mafft")
+    if not exe:
+        raise RuntimeError(
+            "MAFFT belum terpasang / tidak ada di PATH. "
+            "Set MAFFT_PATH di .env atau tambahkan folder MAFFT ke PATH."
+        )
     hasil = subprocess.run(
-        ["mafft", "--auto", "--quiet", str(fasta_in)],
+        [str(exe), "--auto", "--quiet", str(fasta_in)],
         capture_output=True, text=True, timeout=600,
     )
     if hasil.returncode != 0:
         raise RuntimeError(f"MAFFT gagal: {hasil.stderr[:200]}")
     Path(fasta_out).write_text(hasil.stdout)
 
-
+# Membaca alignment
 def validasi_alignment(path, min_sekuens=MIN_SEKUENS, maks_gap=0.5):
     aln = AlignIO.read(path, "fasta")
     if len(aln) < min_sekuens:
@@ -95,27 +95,49 @@ def validasi_alignment(path, min_sekuens=MIN_SEKUENS, maks_gap=0.5):
         return False, "Alignment terlalu banyak gap"
     return True, "OK"
 
-
+# Menjalankan IQ-TREE
 def jalankan_iqtree(aln_path, prefix, bootstrap=BOOTSTRAP):
-    exe = next((e for e in ("iqtree3", "iqtree2", "iqtree") if shutil.which(e)), None)
-    if exe is None:
-        raise RuntimeError("IQ-TREE belum terpasang")
+    exe = settings.IQTREE_PATH or next(
+        (e for e in ("iqtree3", "iqtree2", "iqtree") if shutil.which(e)), None
+    )
+    if not exe:
+        raise RuntimeError(
+            "IQ-TREE belum terpasang / tidak ada di PATH. "
+            "Set IQTREE_PATH di .env atau tambahkan folder IQ-TREE ke PATH."
+        )
+    # Opsi berbeda antara IQ-TREE 1.x dan 2.x/3.x
+    versi_mayor = 2
+    try:
+        versi = subprocess.run(
+            [str(exe), "--version"], capture_output=True, text=True, timeout=30
+        )
+        teks_versi = (versi.stdout or "") + (versi.stderr or "")
+        cocok = re.search(r"version\s+(\d+)", teks_versi)
+        if cocok:
+            versi_mayor = int(cocok.group(1))
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    opsi_bootstrap = "-B" if versi_mayor >= 2 else "-bb"
+    opsi_thread = "-T" if versi_mayor >= 2 else "-nt"
+    opsi_prefix = "--prefix" if versi_mayor >= 2 else "-pre"
+    # Ultrafast bootstrap IQ-TREE mensyaratkan minimal 1000 replikasi
+    jumlah_bootstrap = max(bootstrap, 1000)
     hasil = subprocess.run(
-        [exe, "-s", str(aln_path), "-m", "MFP", "-B", str(bootstrap),
-         "-T", "AUTO", "--prefix", str(prefix), "-redo", "-quiet"],
+        [str(exe), "-s", str(aln_path), "-m", "MFP", opsi_bootstrap, str(jumlah_bootstrap),
+         opsi_thread, "AUTO", opsi_prefix, str(prefix), "-redo", "-quiet"],
         capture_output=True, text=True, timeout=1800,
     )
     if hasil.returncode != 0:
         raise RuntimeError(f"IQ-TREE gagal: {hasil.stderr[:200] or hasil.stdout[-200:]}")
     return Path(f"{prefix}.treefile"), Path(f"{prefix}.iqtree")
 
-
+# Memilih model terbaik berdasarkan BIC
 def ambil_model(iqtree_report):
     teks = Path(iqtree_report).read_text()
     m = re.search(r"Best-fit model according to BIC:\s*(\S+)", teks)
     return m.group(1) if m else "Tidak tersedia"
 
-
+# Mengubah node pohon menjadi dictionary python
 def _klad_ke_dict(klad):
     return {
         "name": klad.name,
@@ -124,15 +146,14 @@ def _klad_ke_dict(klad):
         "children": [_klad_ke_dict(c) for c in klad.clades],
     }
 
-
+# Membaca file newick (string newick, struktur dict bersarang untuk frontend)
 def baca_newick(path):
-    """Newick -> (string newick, struktur dict bersarang untuk frontend)."""
     pohon = Phylo.read(str(path), "newick")
     return Path(path).read_text().strip(), _klad_ke_dict(pohon.root)
 
-
+# Orkestrator semuanya
 def bangun_pohon(dna, blast_record=None):
-    """Fungsi utama. Kirim blast_record kalau BLAST sudah dijalankan (mis. oleh seq_desc)."""
+    # Kirim blast_record kalau BLAST sudah dijalankan (mis. oleh seq_desc)
     dna = dna.strip().upper()
     if blast_record is None:
         blast_record = jalankan_blast(dna)
@@ -145,19 +166,22 @@ def bangun_pohon(dna, blast_record=None):
     if len(hit) < MIN_SEKUENS - 1:
         return {"error": "Sekuens pembanding tidak cukup untuk membangun pohon"}
 
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        fasta, aligned = tmp / "input.fasta", tmp / "aligned.fasta"
-        tulis_fasta(dna, hit, fasta)
-        jalankan_mafft(fasta, aligned)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            fasta, aligned = tmp / "input.fasta", tmp / "aligned.fasta"
+            tulis_fasta(dna, hit, fasta)
+            jalankan_mafft(fasta, aligned)
 
-        valid, pesan = validasi_alignment(aligned)
-        if not valid:
-            return {"error": f"Alignment tidak valid: {pesan}"}
+            valid, pesan = validasi_alignment(aligned)
+            if not valid:
+                return {"error": f"Alignment tidak valid: {pesan}"}
 
-        treefile, report = jalankan_iqtree(aligned, tmp / "pohon")
-        newick, pohon = baca_newick(treefile)
-        model = ambil_model(report)
+            treefile, report = jalankan_iqtree(aligned, tmp / "pohon")
+            newick, pohon = baca_newick(treefile)
+            model = ambil_model(report)
+    except (RuntimeError, FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        return {"error": f"Gagal membangun pohon: {exc}"}
 
     return {
         "newick": newick,

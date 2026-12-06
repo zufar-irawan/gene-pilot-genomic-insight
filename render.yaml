@@ -1,18 +1,40 @@
 services:
   - type: web
     name: gene-pilot-backend
-    runtime: python
+    runtime: docker
+
+    # Untuk MAFFT + IQ-TREE sebaiknya minimal 1c-2g.
+    # Naikkan ke 1c-2g jika proses terlalu lambat atau OOM.
     plan: starter
 
+    # Dockerfile ada di backend/Dockerfile
     rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
 
-    buildCommand: pip install -r requirements.txt
-
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    # Hanya redeploy saat backend berubah
+    buildFilter:
+      paths:
+        - backend/**
+        - render.yaml
 
     healthCheckPath: /health
+    maxShutdownDelaySeconds: 300
 
     envVars:
+      - key: ENTREZ_EMAIL
+        sync: false
+
+      - key: DEBUG
+        value: "false"
+
+      # Binary Linux hasil apt-get di Dockerfile
+      - key: MAFFT_PATH
+        value: /usr/bin/mafft
+
+      - key: IQTREE_PATH
+        value: /usr/bin/iqtree2
+
       - key: DATABASE_URL
         sync: false
 

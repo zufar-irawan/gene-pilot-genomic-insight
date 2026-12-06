@@ -1,0 +1,31 @@
+# Virtualenv & cache Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+pip-wheel-metadata/
+
+# Environment (jangan pernah masukkan secret ke image)
+.env
+.env.*
+!.env.example
+
+# Git, IDE, dan file OS
+.git/
+.gitignore
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Test & log
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.log

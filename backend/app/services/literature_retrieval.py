@@ -1,7 +1,9 @@
 # Sutha
 from Bio import Entrez, SeqIO
 from Bio.Blast import NCBIWWW, NCBIXML
-Entrez.email = "email_anda@contoh.com"
+
+from app.config import settings
+Entrez.email = settings.ENTREZ_EMAIL
 
 NOISE = {
     "complete", "partial", "genome", "genomic", "sequence", "cds", "mrna",
@@ -12,12 +14,8 @@ NOISE = {
 }
 
 # BLAST
-def blast_to_accession(seq: str, program="blastn", db="nt", hitlist=5):
-    """Kirim sekuens ke NCBI BLAST, kembalikan accession hit teratas."""
-    print("[1] BLAST ke NCBI (bisa memakan 1-5 menit)...")
-    handle = NCBIWWW.qblast(program, db, seq, hitlist_size=hitlist)
-    record = NCBIXML.read(handle)
-    handle.close()
+def blast_to_accession(blast_record):
+    record = blast_record
 
     if not record.alignments:
         raise RuntimeError("Tidak ada hit BLAST.")
@@ -30,18 +28,8 @@ def blast_to_accession(seq: str, program="blastn", db="nt", hitlist=5):
     return top.accession
 
 # Entrez Definition
-def get_definition(accession: str):
-    """Ambil DEFINITION dan organisme dari record GenBank."""
-    print(f"[2] Mengambil definisi GenBank untuk {accession}...")
-    handle = Entrez.efetch(db="nuccore", id=accession, rettype="gb", retmode="text")
-    rec = SeqIO.read(handle, "genbank")
-    handle.close()
-
-    definition = rec.description                       # isi baris DEFINITION
-    organism = rec.annotations.get("organism", "")
-    print(f"    Definition : {definition}")
-    print(f"    Organism   : {organism}")
-    return definition, organism
+def get_definition(accession, definition, organism):
+    return definition, organism, accession
 
 # Build Query
 def build_query(definition: str, organism: str, max_terms=4) -> str:
@@ -105,11 +93,11 @@ def search_pubmed(query: str, retmax=10):
     return articles
 
 # Main
-def sequence_to_literature(seq: str, retmax=10):
+def sequence_to_literature(seq: str, blast_record, retmax=10):
     seq = re.sub(r"\s+", "", seq).upper()
-    accession = blast_to_accession(seq)
+    accession = blast_to_accession(blast_record)
     time.sleep(0.34)
-    definition, organism = get_definition(accession)
+    definition, organism = get_definition(accession, definition, organism)
     query = build_query(definition, organism)
     return search_pubmed(query, retmax=retmax)
 
