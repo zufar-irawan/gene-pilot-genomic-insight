@@ -1,9 +1,13 @@
 # Sutha
+import re
+import time
+
 from Bio import Entrez, SeqIO
-from Bio.Blast import NCBIWWW, NCBIXML
 
 from app.config import settings
+
 Entrez.email = settings.ENTREZ_EMAIL
+Entrez.tool = "GenePilot"
 
 NOISE = {
     "complete", "partial", "genome", "genomic", "sequence", "cds", "mrna",
@@ -13,29 +17,48 @@ NOISE = {
     "transcript", "shotgun", "whole", "ribosomal", "x1", "x2", "like",
 }
 
+
 # BLAST
 def blast_to_accession(blast_record):
-    record = blast_record
-
-    if not record.alignments:
+    """Ambil accession dari alignment BLAST terbaik."""
+    if not blast_record.alignments or not blast_record.alignments[0].hsps:
         raise RuntimeError("Tidak ada hit BLAST.")
 
-    top = record.alignments[0]
+    top = blast_record.alignments[0]
     hsp = top.hsps[0]
     identity = hsp.identities / hsp.align_length * 100
     print(f"    Hit teratas : {top.accession} | E-value={hsp.expect:.2e} "
           f"| identity={identity:.1f}%")
     return top.accession
 
+
 # Entrez Definition
-def get_definition(accession, definition, organism):
-    return definition, organism, accession
+def get_definition(accession):
+    """Ambil definisi dan organisme dari GenBank berdasarkan accession."""
+    handle = Entrez.efetch(
+        db="nucleotide", id=accession, rettype="gb", retmode="text"
+    )
+    try:
+        record = SeqIO.read(handle, "genbank")
+    finally:
+        handle.close()
+
+    return (
+        record.description,
+        record.annotations.get("organism", ""),
+        accession,
+    )
+
 
 # Build Query
 def build_query(definition: str, organism: str, max_terms=4) -> str:
     """Susun query PubMed: organisme AND (kata kunci dari definisi)."""
     # buang nama organisme dari definisi agar tersisa nama gen/produk
-    text = definition.replace(organism, " ")
+    if organism:
+        text = re.sub(re.escape(organism), " ", definition, flags=re.IGNORECASE)
+    else:
+        text = definition
+
     text = re.sub(r"[^A-Za-z0-9\-\s]", " ", text)
 
     keywords = []
@@ -57,11 +80,14 @@ def build_query(definition: str, organism: str, max_terms=4) -> str:
     print(f"[3] Query PubMed: {query}")
     return query
 
+
 # PubMed
 def search_pubmed(query: str, retmax=10):
     """esearch -> daftar PMID, lalu efetch -> metadata artikel."""
     print("[4] Mencari di PubMed...")
-    handle = Entrez.esearch(db="pubmed", term=query, retmax=retmax, sort="relevance")
+    handle = Entrez.esearch(
+        db="pubmed", term=query, retmax=retmax, sort="relevance"
+    )
     result = Entrez.read(handle)
     handle.close()
 
@@ -71,12 +97,14 @@ def search_pubmed(query: str, retmax=10):
         return []
 
     time.sleep(0.34)  # patuhi rate limit NCBI
-    handle = Entrez.efetch(db="pubmed", id=",".join(ids), retmode="xml")
+    handle = Entrez.efetch(
+        db="pubmed", id=",".join(ids), retmode="xml"
+    )
     records = Entrez.read(handle)
     handle.close()
 
     articles = []
-    for art in records["PubmedArticle"]:
+    for art in records.get("PubmedArticle", []):
         cit = art["MedlineCitation"]
         a = cit["Article"]
         year = ""
@@ -92,23 +120,37 @@ def search_pubmed(query: str, retmax=10):
         })
     return articles
 
+
 # Main
-def sequence_to_literature(seq: str, blast_record, retmax=10):
-    seq = re.sub(r"\s+", "", seq).upper()
+def sequence_to_literature(blast_record, definition=None, organism=None,
+                           retmax=10):
+    """
+    Cari literatur PubMed dari hasil BLAST.
+
+    Kalau `definition` dan `organism` sudah tersedia (mis. dari seq_desc),
+    keduanya dipakai langsung sehingga tidak perlu fetch GenBank lagi.
+    """
     accession = blast_to_accession(blast_record)
-    time.sleep(0.34)
-    definition, organism = get_definition(accession, definition, organism)
+
+    if not definition or not organism:
+        definition, organism, accession = get_definition(accession)
+
     query = build_query(definition, organism)
+    if not query:
+        return []
+
     return search_pubmed(query, retmax=retmax)
 
 
 if __name__ == "__main__":
-    input_seq = """
+    from app.services.common.blast import jalankan_blast
 
+    input_seq = """
 ATGGTGCACCTGACTCCTGAGGAGAAGTCTGCCGTTACTGCCCTGTGGGGCAAGGTGAACGTGGATGAAGTTGGTGGTGAGGCCCTGGGCAG
     """
 
-    hasil = sequence_to_literature(input_seq, retmax=10)
+    blast_record = jalankan_blast(input_seq.strip())
+    hasil = sequence_to_literature(blast_record, retmax=10)
 
     print("\n=== LITERATUR DITEMUKAN ===")
     for i, h in enumerate(hasil, 1):
