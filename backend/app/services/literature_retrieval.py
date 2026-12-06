@@ -140,19 +140,3 @@ def sequence_to_literature(blast_record, definition=None, organism=None,
         return []
 
     return search_pubmed(query, retmax=retmax)
-
-
-if __name__ == "__main__":
-    from app.services.common.blast import jalankan_blast
-
-    input_seq = """
-ATGGTGCACCTGACTCCTGAGGAGAAGTCTGCCGTTACTGCCCTGTGGGGCAAGGTGAACGTGGATGAAGTTGGTGGTGAGGCCCTGGGCAG
-    """
-
-    blast_record = jalankan_blast(input_seq.strip())
-    hasil = sequence_to_literature(blast_record, retmax=10)
-
-    print("\n=== LITERATUR DITEMUKAN ===")
-    for i, h in enumerate(hasil, 1):
-        print(f"{i}. [{h['year']}] {h['title']}")
-        print(f"   {h['journal']} | https://pubmed.ncbi.nlm.nih.gov/{h['pmid']}/")
