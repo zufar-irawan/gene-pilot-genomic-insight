@@ -18,18 +18,6 @@ NOISE = {
     "transcript", "shotgun", "whole", "ribosomal", "x1", "x2", "like",
 }
 
-# BLAST
-def blast_to_accession(blast_record):
-    # Ambil accession dari alignment BLAST terbaik.
-    if not blast_record.alignments or not blast_record.alignments[0].hsps:
-        raise RuntimeError("Tidak ada hit BLAST.")
-
-    top = blast_record.alignments[0]
-    hsp = top.hsps[0]
-    identity = hsp.identities / hsp.align_length * 100
-    return top.accession
-
-
 # Entrez Definition
 def get_definition(accession):
     # Ambil definisi dan organisme dari GenBank berdasarkan accession.
@@ -118,13 +106,12 @@ def search_pubmed(query: str, retmax=10):
 
 # Main
 def sequence_to_literature(
-    blast_record, 
-    definition=None, 
-    organism=None,
-    retmax=10
+    accession: str,
+    definition: str | None = None,
+    organism: str | None = None,
+    retmax: int = 10,
 ):
-    accession = blast_to_accession(blast_record)
-
+    # Accession cukup diambil dari respons /deskripsi; BLAST tidak perlu diulang.
     if not definition or not organism:
         definition, organism, accession = get_definition(accession)
 
