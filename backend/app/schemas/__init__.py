@@ -6,6 +6,13 @@ from .analyse import (
     PohonRequest,
 )
 
+from .user import (
+    UserRegister,
+    UserLogin,
+    UserResponse,
+    TokenResponse
+)
+
 __all__ = [
     "BlastAlignment",
     "BlastHsp",

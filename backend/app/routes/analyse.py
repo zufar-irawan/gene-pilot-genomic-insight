@@ -1,17 +1,15 @@
-from fastapi import APIRouter, UploadFile, File
+from fastapi import APIRouter, UploadFile, File, Depends
 
 from app.config import settings
 from app import services
-from app.schemas import LiteraturRequest, PohonRequest
 from app.services.common.fasta_parser import fasta_parser
-
-# from app.database import get_db
-# from app import models
-# from app import schemas
+from app.schemas import LiteraturRequest, PohonRequest
+from app.core.security import get_current_user
 
 router = APIRouter(
     prefix="/analyse",
-    tags=["main"]
+    tags=["main"],
+    dependencies=[Depends(get_current_user)]
 )
 
 # Analisis ATGC
