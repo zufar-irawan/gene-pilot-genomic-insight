@@ -1,7 +1,10 @@
 from .analyse import (
+    AnalisisAtgcResponse,
     BlastAlignment,
     BlastHsp,
     BlastRecord,
+    DeskripsiRequest,
+    DeskripsiResponse,
     LiteraturRequest,
     PohonRequest,
 )
@@ -14,9 +17,12 @@ from .user import (
 )
 
 __all__ = [
+    "AnalisisAtgcResponse",
     "BlastAlignment",
     "BlastHsp",
     "BlastRecord",
+    "DeskripsiRequest",
+    "DeskripsiResponse",
     "LiteraturRequest",
     "PohonRequest",
 ]

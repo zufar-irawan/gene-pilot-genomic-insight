@@ -1,8 +1,10 @@
-from pydantic import AliasChoices, BaseModel, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 
 class BlastHsp(BaseModel):
     """Field HSP yang dipakai untuk menyaring hit dan menyusun alignment."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     identities: int
     align_length: int
@@ -14,6 +16,8 @@ class BlastHsp(BaseModel):
 
 class BlastAlignment(BaseModel):
     """Satu hit BLAST; field lain dari respons /deskripsi diabaikan."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     hit_id: str = ""
     hit_def: str = ""
@@ -30,8 +34,35 @@ class BlastAlignment(BaseModel):
 
 
 class BlastRecord(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     query_length: int
     alignments: list[BlastAlignment] = Field(default_factory=list)
+
+
+class AnalisisAtgcResponse(BaseModel):
+    jumlah_a: int
+    jumlah_t: int
+    jumlah_g: int
+    jumlah_c: int
+    panjang_dna: int
+    gc_konten: float
+    at_konten: float
+    dna: str
+
+
+class DeskripsiRequest(BaseModel):
+    dna: str = Field(min_length=1)
+
+
+class DeskripsiResponse(BaseModel):
+    LOCUS: str
+    Definition: str
+    Accession: str
+    Organism: str
+    Authors: str
+    # Sama dengan skema input /pohon agar hasil /deskripsi bisa langsung diteruskan.
+    Blast_Record: BlastRecord
 
 
 class PohonRequest(BaseModel):

@@ -3,7 +3,13 @@ from fastapi import APIRouter, UploadFile, File, Depends
 from app.config import settings
 from app import services
 from app.services.common.fasta_parser import fasta_parser
-from app.schemas import LiteraturRequest, PohonRequest
+from app.schemas import (
+    AnalisisAtgcResponse,
+    DeskripsiRequest,
+    DeskripsiResponse,
+    LiteraturRequest,
+    PohonRequest,
+)
 from app.core.security import get_current_user
 
 router = APIRouter(
@@ -13,7 +19,7 @@ router = APIRouter(
 )
 
 # Analisis ATGC
-@router.post("/analisis_atgc")
+@router.post("/analisis_atgc", response_model=AnalisisAtgcResponse)
 async def analisis_atgc(
     fasta_file: UploadFile = File(...)
 ):
@@ -32,21 +38,21 @@ async def analisis_atgc(
         analisis_atgc["panjang_dna"],
     )
 
-    return {
-        "jumlah_a": analisis_atgc["jumlah_a"],
-        "jumlah_t": analisis_atgc["jumlah_t"],
-        "jumlah_g": analisis_atgc["jumlah_g"],
-        "jumlah_c": analisis_atgc["jumlah_c"],
-        "panjang_dna": analisis_atgc["panjang_dna"],
-        "gc_konten": analisis_konten["gc_konten"],
-        "at_konten": analisis_konten["at_konten"],
-        "dna": dna,
-    } 
+    return AnalisisAtgcResponse(
+        jumlah_a=analisis_atgc["jumlah_a"],
+        jumlah_t=analisis_atgc["jumlah_t"],
+        jumlah_g=analisis_atgc["jumlah_g"],
+        jumlah_c=analisis_atgc["jumlah_c"],
+        panjang_dna=analisis_atgc["panjang_dna"],
+        gc_konten=analisis_konten["gc_konten"],
+        at_konten=analisis_konten["at_konten"],
+        dna=dna,
+    )
 
-@router.post("/deskripsi")
-def deskripsi(dna: str):
+@router.post("/deskripsi", response_model=DeskripsiResponse)
+def deskripsi(payload: DeskripsiRequest):
     # Deskripsi Sequence
-    seq_desc = services.seq_desc(dna, settings.ENTREZ_EMAIL)
+    seq_desc = services.seq_desc(payload.dna, settings.ENTREZ_EMAIL)
     return seq_desc
 
 @router.post("/pohon")
