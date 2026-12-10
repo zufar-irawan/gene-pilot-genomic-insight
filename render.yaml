@@ -50,5 +50,8 @@ services:
       - key: R2_BUCKET_NAME
         sync: false
 
+      - key: R2_ENDPOINT_URL
+        sync: false
+
       - key: FRONTEND_URL
         sync: false

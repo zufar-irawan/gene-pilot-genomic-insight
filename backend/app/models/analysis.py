@@ -42,6 +42,14 @@ class Analisis(Base):
         server_default=func.now(),
         nullable=False,
     )
+    filename: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+    object_key: Mapped[str | None] = mapped_column(
+        String(1024),
+        nullable=True,
+    )
 
     user: Mapped["User"] = relationship(back_populates="analyses")
     deskripsi_sekuens: Mapped["DeskripsiSekuens | None"] = relationship(

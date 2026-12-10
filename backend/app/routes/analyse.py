@@ -1,5 +1,8 @@
-from fastapi import APIRouter, UploadFile, File, Depends
+from fastapi import APIRouter, UploadFile, File, Depends, HTTPException
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+
+from pathlib import Path
 
 from app.config import settings
 from app import services
@@ -14,6 +17,8 @@ from app.schemas import (
 )
 from app.core.security import get_current_user
 
+from app.services.common.r2 import delete_file, upload_fasta
+
 router = APIRouter(
     prefix="/analyse",
     tags=["main"],
@@ -27,6 +32,14 @@ async def analisis_atgc(
     db: Session = Depends(get_db),
     current_user = Depends(get_current_user),
 ):
+    filename = Path(fasta_file.filename or "").name
+
+    if Path(filename).suffix.lower() not in [".fasta", ".fa", ".fas"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid FASTA file"
+        )
+
     # FASTA to String
     dna = await fasta_parser(fasta_file)
 
@@ -42,14 +55,40 @@ async def analisis_atgc(
         analisis_atgc["panjang_dna"],
     )
 
-    # Simpan hasil analisis (dilakukan di service)
-    analisis = services.simpan_hasil_atgc(
-        db,
-        current_user.id,
-        dna,
-        analisis_atgc,
-        analisis_konten,
-    )
+    # Parser sudah membaca file sampai habis; kembalikan posisi sebelum upload.
+    await fasta_file.seek(0)
+
+    try:
+        filename, object_key = await run_in_threadpool(
+            upload_fasta,
+            fasta_file.file,
+            filename,
+            current_user.id,
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to upload file"
+        )
+
+    # Simpan hasil analisis + info file (dilakukan di service)
+    try:
+        analisis = services.simpan_hasil_atgc(
+            db,
+            current_user.id,
+            dna,
+            analisis_atgc,
+            analisis_konten,
+            filename=filename,
+            object_key=object_key,
+        )
+    except Exception:
+        # Jangan tinggalkan file yatim di R2 bila penyimpanan DB gagal.
+        try:
+            await run_in_threadpool(delete_file, object_key)
+        except Exception:
+            pass
+        raise
 
     return AnalisisAtgcResponse(
         analisis_id=analisis.id,

@@ -42,9 +42,13 @@ def simpan_hasil_atgc(
     dna: str,
     hasil_atgc: dict,
     hasil_konten: dict,
+    filename: str | None = None,
+    object_key: str | None = None,
 ) -> Analisis:
     """Simpan hasil analisis ATGC sebagai baris analisis + sekuens (1:1)."""
     analisis = analisis_untuk_hasil(db, None, user_id)
+    analisis.filename = filename
+    analisis.object_key = object_key
     analisis.sekuens = Sekuens(
         jumlah_a=hasil_atgc["jumlah_a"],
         jumlah_t=hasil_atgc["jumlah_t"],
