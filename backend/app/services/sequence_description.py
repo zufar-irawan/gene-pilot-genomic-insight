@@ -1,7 +1,13 @@
 # Faza
-from Bio import Entrez, SeqIO
+from uuid import UUID
 
+from Bio import Entrez, SeqIO
+from sqlalchemy.orm import Session
+
+from app.models import Analisis, DeskripsiSekuens
+from app.services.common.analysis_store import analisis_untuk_hasil, simpan
 from app.services.common.blast import jalankan_blast
+
 
 def seq_desc(dna, entrez_email):
     # Wajib diisi sesuai aturan kebijakan NCBI Entrez
@@ -37,5 +43,28 @@ def seq_desc(dna, entrez_email):
         "Authors": authors,
         "Blast_Record": blast_record
     }
+
+
+def simpan_deskripsi(
+    db: Session,
+    user_id: UUID,
+    analisis_id: UUID | None,
+    hasil: dict,
+) -> Analisis:
+    """Simpan metadata deskripsi sekuens ke analisis terkait."""
+    analisis = analisis_untuk_hasil(db, analisis_id, user_id)
+    deskripsi = analisis.deskripsi_sekuens
+    if deskripsi is None:
+        deskripsi = DeskripsiSekuens()
+        analisis.deskripsi_sekuens = deskripsi
+
+    deskripsi.locus = hasil["LOCUS"]
+    deskripsi.definition = hasil["Definition"]
+    deskripsi.organism = hasil["Organism"]
+    deskripsi.author = hasil["Authors"]
+
+    simpan(db)
+    db.refresh(analisis)
+    return analisis
 
 

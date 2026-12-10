@@ -10,15 +10,16 @@ from fastapi.security import OAuth2PasswordBearer
 
 from app.database import get_db
 from app.models import User
+from app.config import settings
 
 password_hash = PasswordHash.recommended()
 
-SECRET_KEY = "2c260c7e8658e9a04cd79e499485b475bfef51b2f00e68ab4a342bbb87c4a240"
-ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 300
+SECRET_KEY = settings.SECRET_KEY
+ALGORITHM = settings.ALGORITHM
+ACCESS_TOKEN_EXPIRE_MINUTES = settings.ACCESS_TOKEN_EXPIRE_MINUTES
 
 oauth2_scheme = OAuth2PasswordBearer(
-    tokenUrl="/auth/login"
+    tokenUrl="/auth/token"
 )
 
 def hash_password(password: str) -> str:
@@ -35,13 +36,15 @@ def verify_password(
 
 def create_access_token(user_id: UUID) -> str:
     expire = datetime.now(timezone.utc) + timedelta(
-        minute = ACCESS_TOKEN_EXPIRE_MINUTES
+        minutes = ACCESS_TOKEN_EXPIRE_MINUTES
     )
 
     payload = {
         "sub": str(user_id),
         "exp": expire
     }
+
+    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 def get_current_user(
     token: str = Depends(oauth2_scheme),

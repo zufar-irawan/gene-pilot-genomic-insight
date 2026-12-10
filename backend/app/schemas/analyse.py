@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 
@@ -41,6 +43,7 @@ class BlastRecord(BaseModel):
 
 
 class AnalisisAtgcResponse(BaseModel):
+    analisis_id: UUID
     jumlah_a: int
     jumlah_t: int
     jumlah_g: int
@@ -53,9 +56,12 @@ class AnalisisAtgcResponse(BaseModel):
 
 class DeskripsiRequest(BaseModel):
     dna: str = Field(min_length=1)
+    # Bila diisi, hasil deskripsi disimpan ke analisis yang sama dengan /analisis_atgc.
+    analisis_id: UUID | None = None
 
 
 class DeskripsiResponse(BaseModel):
+    analisis_id: UUID
     LOCUS: str
     Definition: str
     Accession: str
@@ -67,6 +73,8 @@ class DeskripsiResponse(BaseModel):
 
 class PohonRequest(BaseModel):
     dna: str = Field(min_length=1)
+    # Bila diisi, hasil pohon disimpan ke analisis yang sama.
+    analisis_id: UUID | None = None
     # Menerima "blast_records" (sesuai frontend) maupun "blast_record".
     blast_records: BlastRecord = Field(
         validation_alias=AliasChoices("blast_records", "blast_record")

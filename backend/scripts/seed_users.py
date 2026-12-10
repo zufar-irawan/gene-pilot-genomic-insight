@@ -1,13 +1,25 @@
 import os
 
+from dotenv import load_dotenv
 from sqlalchemy import select
+
 from app.database import SessionLocal
 from app.models import User
 from app.core.security import hash_password
 
+# Muat variabel dari backend/.env saat dijalankan dari folder backend.
+load_dotenv()
+
+
 def seed_user():
-    email = os.environ["DUMMY_USER_EMAIL"]
-    password = os.environ["DUMMY_USER_PASSOWORD"]
+    email = os.environ.get("DUMMY_USER_EMAIL")
+    password = os.environ.get("DUMMY_USER_PASSWORD")
+
+    if not email or not password:
+        raise SystemExit(
+            "Set DUMMY_USER_EMAIL dan DUMMY_USER_PASSWORD di .env "
+            "atau sebagai environment variable."
+        )
 
     db = SessionLocal()
 
@@ -21,19 +33,20 @@ def seed_user():
             return
 
         user = User(
-            email = email,
-            hashed_password = hash_password(password)
+            email=email,
+            hashed_password=hash_password(password)
         )
 
         db.add(user)
         db.commit()
 
-        print(f"User {email} created successfuly")
+        print(f"User {email} created successfully")
     except Exception:
         db.rollback()
         raise
     finally:
         db.close()
+
 
 if __name__ == "__main__":
     seed_user()

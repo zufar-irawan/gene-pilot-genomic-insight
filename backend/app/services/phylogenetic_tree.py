@@ -4,10 +4,14 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from uuid import UUID
 
 from Bio import AlignIO, Phylo
+from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.models import Analisis, Filogenetik, FilogenetikSekuens
+from app.services.common.analysis_store import analisis_untuk_hasil, simpan
 from app.services.common.blast import jalankan_blast
 
 # Parameter
@@ -193,3 +197,42 @@ def bangun_pohon(dna, blast_record=None):
         "parameter": {"min_identity": MIN_IDENTITY, "min_coverage": MIN_COVERAGE,
                       "max_evalue": MAX_EVALUE, "bootstrap": BOOTSTRAP},
     }
+
+# Menyimpan pohon ke database
+def simpan_pohon(
+    db: Session,
+    user_id: UUID,
+    analisis_id: UUID | None,
+    hasil: dict,
+) -> Analisis | None:
+    if "error" in hasil:
+        return None
+
+    analisis = analisis_untuk_hasil(db, analisis_id, user_id)
+    filogenetik = analisis.filogenetik
+    if filogenetik is None:
+        filogenetik = Filogenetik()
+        analisis.filogenetik = filogenetik
+
+    filogenetik.newick = hasil["newick"]
+    filogenetik.pohon = hasil["pohon"]
+    filogenetik.model = hasil["model"]
+    filogenetik.jumlah_sekuens = hasil["jumlah_sekuens"]
+    filogenetik.bootstrap = hasil["parameter"]["bootstrap"]
+
+    # Ganti daftar sekuens lama agar tidak duplikat saat /pohon dipanggil ulang.
+    filogenetik.sekuens.clear()
+    for sekuens in hasil["sekuens_dipakai"]:
+        filogenetik.sekuens.append(
+            FilogenetikSekuens(
+                accession=sekuens["accession"],
+                spesie=sekuens["spesies"],
+                identity=sekuens["identity"],
+                coverage=sekuens["coverage"],
+                evalue=sekuens["evalue"],
+            )
+        )
+
+    simpan(db)
+    db.refresh(analisis)
+    return analisis

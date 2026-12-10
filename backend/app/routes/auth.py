@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -21,21 +22,44 @@ router = APIRouter(
     tags=["Authentication"]
 )
 
-@router.post("/register", response_model = UserResponse)
+
+def _authenticate(db: Session, email: str, password: str) -> User:
+    user = db.query(User).filter(
+        User.email == email
+    ).first()
+
+    if not user or not verify_password(password, user.hashed_password):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid email or password",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+
+    return user
+
+
+def _token_response(user: User) -> dict:
+    return {
+        "access_token": create_access_token(user.id),
+        "token_type": "bearer"
+    }
+
+
+@router.post("/register", response_model=UserResponse)
 def register(data: UserRegister, db: Session = Depends(get_db)):
     existing_user = db.query(User).filter(
         User.email == data.email
-    ).first
+    ).first()
 
     if existing_user:
         raise HTTPException(
-            status_code = 409,
-            detail = "Email already registered"
+            status_code=409,
+            detail="Email already registered"
         )
 
     user = User(
-        email = data.email,
-        hashed_password = hash_password(data.password)
+        email=data.email,
+        hashed_password=hash_password(data.password)
     )
 
     db.add(user)
@@ -44,25 +68,22 @@ def register(data: UserRegister, db: Session = Depends(get_db)):
 
     return user
 
-@router.post("/login", response_model = TokenResponse)
+
+@router.post("/login", response_model=TokenResponse)
 def login(data: UserLogin, db: Session = Depends(get_db)):
-    user = db.query(User).filter(
-        User.email == data.email
-    ).first()
+    user = _authenticate(db, data.email, data.password)
+    return _token_response(user)
 
-    if not user or not verify_password(data.password, user.hashed_password):
-        raise HTTPException(
-            status_code = 401,
-            detail = "Invalid email or password"
-        )
 
-    token = create_access_token(user.id)
+@router.post("/token", response_model=TokenResponse)
+def token(
+    form: OAuth2PasswordRequestForm = Depends(),
+    db: Session = Depends(get_db),
+):
+    user = _authenticate(db, form.username, form.password)
+    return _token_response(user)
 
-    return {
-        "access_token": token,
-        "token_type": "bearer"
-    }
 
-@router.get("/me", response_model = UserResponse)
+@router.get("/me", response_model=UserResponse)
 def get_profile(current_user: User = Depends(get_current_user)):
     return current_user
