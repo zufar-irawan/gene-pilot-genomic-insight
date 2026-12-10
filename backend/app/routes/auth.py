@@ -42,9 +42,9 @@ def _token_response(user: User) -> dict:
         "token_type": "bearer"
     }
 
+# Registrasi akun
 
-# Registrasi akun sengaja tidak disediakan.
-# Akun dibuat oleh administrator melalui scripts/seed_users.py.
+
 
 
 @router.post("/login", response_model=TokenResponse)
