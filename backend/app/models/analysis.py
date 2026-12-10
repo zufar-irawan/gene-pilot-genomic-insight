@@ -92,6 +92,8 @@ class DeskripsiSekuens(Base):
     definition: Mapped[str] = mapped_column(String(1024), nullable=False)
     organism: Mapped[str] = mapped_column(String(255), nullable=False)
     author: Mapped[str] = mapped_column(String(1024), nullable=False)
+    # Disimpan agar riwayat dapat meminta ulang literatur terbaru.
+    accession: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     analisis: Mapped["Analisis"] = relationship(back_populates="deskripsi_sekuens")
 

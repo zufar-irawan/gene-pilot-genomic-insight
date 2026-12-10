@@ -2,23 +2,37 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ## Getting Started
 
-First, run the development server:
+1. Jalankan backend FastAPI (default `http://localhost:8000`).
+2. Siapkan environment frontend:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env.local
+# sesuaikan NEXT_PUBLIC_API_URL bila backend tidak di localhost:8000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+3. Jalankan development server:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm install
+npm run dev
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Buka [http://localhost:3000](http://localhost:3000). Aplikasi mewajibkan login;
+akun dibuat administrator melalui `backend/scripts/seed_users.py` (tidak ada
+registrasi mandiri).
+
+## Alur integrasi
+
+Setelah file FASTA diunggah, frontend memanggil service backend secara berurutan
+dan menampilkan animasi loading per tahap:
+
+1. `POST /analyse/analisis_atgc` — komposisi ATGC/GC dan penyimpanan analisis.
+2. `POST /analyse/deskripsi` — BLAST + anotasi GenBank (menyimpan accession).
+3. `POST /analyse/pohon` — MAFFT + IQ-TREE, dirender dengan D3.js.
+4. `POST /analyse/literatur` — pencarian PubMed.
+
+Membuka analisis dari riwayat akan memuat ulang literatur terbaru memakai
+`accession` yang tersimpan. Riwayat diambil dari `GET /analyse/riwayat`.
 
 ## Learn More
 

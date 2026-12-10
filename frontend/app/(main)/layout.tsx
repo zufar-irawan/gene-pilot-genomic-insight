@@ -8,7 +8,18 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
     const { ready, user } = useApp();
     const router = useRouter();
     useEffect(() => { if (ready && !user) router.replace('/login'); }, [ready, user, router]);
-    if (!ready || !user) return null;
+
+    if (!ready || !user) {
+        return (
+            <div className="loading-box" style={{ margin: 24 }} role="status" aria-live="polite">
+                <div className="spinner" aria-hidden="true" />
+                <div>
+                    <b>{ready ? 'Mengalihkan ke halaman login…' : 'Memeriksa sesi…'}</b>
+                </div>
+            </div>
+        );
+    }
+
     return (
         <>
             <Nav />

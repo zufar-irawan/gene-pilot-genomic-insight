@@ -55,3 +55,7 @@ services:
 
       - key: FRONTEND_URL
         sync: false
+
+      # Origin frontend yang diizinkan CORS (pisahkan dengan koma bila lebih dari satu)
+      - key: FRONTEND_ORIGINS
+        sync: false

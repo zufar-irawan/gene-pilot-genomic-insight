@@ -82,9 +82,18 @@ class PohonRequest(BaseModel):
 
 
 class LiteraturRequest(BaseModel):
-    # Nilai ini sudah tersedia di respons /deskripsi (Accession/Definition/Organism).
-    accession: str = Field(
-        min_length=1,
+    # Pipeline frontend meneruskan Blast_Record dari respons /deskripsi.
+    blast_records: BlastRecord | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "blast_records",
+            "blast_record",
+            "Blast_Record",
+        ),
+    )
+    # Fallback (dipakai saat membuka riwayat) dan metadata opsional.
+    accession: str | None = Field(
+        default=None,
         validation_alias=AliasChoices("accession", "Accession"),
     )
     definition: str | None = Field(
@@ -95,4 +104,19 @@ class LiteraturRequest(BaseModel):
         default=None,
         validation_alias=AliasChoices("organism", "Organism"),
     )
+    analisis_id: UUID | None = None
     retmax: int = Field(default=10, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def lengkapi_dari_blast(self):
+        """Ambil accession hit terbaik bila hanya blast_records yang dikirim."""
+        if self.blast_records is not None and not self.accession:
+            for alignment in self.blast_records.alignments:
+                if alignment.accession:
+                    self.accession = alignment.accession
+                    break
+
+        if not self.accession:
+            raise ValueError("blast_records atau accession wajib diisi")
+
+        return self

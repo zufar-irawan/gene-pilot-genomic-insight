@@ -1,87 +1,249 @@
 'use client';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { layoutTree, parseNewick, type TNode } from '@/lib/newick';
+import { useEffect, useMemo, useRef } from 'react';
+import * as d3 from 'd3';
+import { parseNewick, type TNode } from '@/lib/newick';
 
-const W = 860, L = 40, LW = 280, RH = 40;
-const clamp = (k: number) => Math.min(6, Math.max(0.4, k));
-const norm = (s: string) => s.toLowerCase().replace(/[_\s]+/g, ' ');
-const isSupport = (n: TNode) => n.label !== '' && !Number.isNaN(Number(n.label));
+const MARGIN = { top: 34, right: 280, bottom: 34, left: 56 };
+const ROW = 38;
+const MIN_WIDTH = 640;
+const MIN_HEIGHT = 340;
 
-export default function PhyloTree({ newick, queryLabel, fileName }: { newick: string; queryLabel?: string; fileName: string }) {
+const normalize = (value: string) => value.toLowerCase().replace(/[_\s]+/g, ' ');
+const isSupport = (node: TNode) => node.label !== '' && !Number.isNaN(Number(node.label));
+
+export default function PhyloTree({
+    newick,
+    queryLabel,
+    fileName,
+}: {
+    newick: string;
+    queryLabel?: string;
+    fileName: string;
+}) {
+    const hostRef = useRef<HTMLDivElement>(null);
     const svgRef = useRef<SVGSVGElement>(null);
-    const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
-    const [t, setT] = useState({ k: 1, x: 0, y: 0 });
-    const m = useMemo(() => { try { return layoutTree(parseNewick(newick.trim())); } catch { return null; } }, [newick]);
+    const zoomRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
+
+    const parsed = useMemo<{ data: TNode | null; error: string }>(() => {
+        try {
+            return { data: parseNewick(newick.trim()), error: '' };
+        } catch {
+            return { data: null, error: 'Format Newick tidak dapat dibaca.' };
+        }
+    }, [newick]);
 
     useEffect(() => {
-        const el = svgRef.current; if (!el) return;
-        const h = (e: WheelEvent) => { e.preventDefault(); setT(p => ({ ...p, k: clamp(p.k * (e.deltaY < 0 ? 1.1 : 0.9)) })); };
-        el.addEventListener('wheel', h, { passive: false });
-        return () => el.removeEventListener('wheel', h);
-    }, [m]);
+        const host = hostRef.current;
+        const svgElement = svgRef.current;
+        const treeData = parsed.data;
+        if (!host || !svgElement || !treeData) return;
 
-    if (!m) return <div className="empty">Format Newick tidak dapat dibaca.</div>;
-    const H = m.leaves.length * RH + 40, xs = (W - L - LW) / (m.maxX || 1);
-    const px = (n: TNode) => L + n.x * xs, py = (n: TNode) => 24 + n.y * RH;
+        const root = d3.hierarchy<TNode>(treeData, (node) => node.children);
+        const layout = d3.tree<TNode>().nodeSize([ROW, ROW]);
+        const pointRoot = layout(root);
+
+        // Panjang cabang kumulatif dipakai untuk posisi horizontal (phylogram).
+        // Bila Newick tidak punya branch length, gunakan kedalaman node.
+        const hasLength = pointRoot.descendants().some((node) => node.data.len !== null);
+        const cumulative = new Map<TNode, number>();
+        pointRoot.each((node) => {
+            const parentTotal = node.parent ? cumulative.get(node.parent.data) ?? 0 : 0;
+            const edge = node.parent ? node.data.len ?? (hasLength ? 0 : 1) : 0;
+            cumulative.set(node.data, parentTotal + edge);
+        });
+
+        const leaves = pointRoot.leaves();
+        const xs = pointRoot.descendants().map((node) => node.x);
+        const minX = d3.min(xs) ?? 0;
+        const maxX = d3.max(xs) ?? 0;
+        const width = Math.max(MIN_WIDTH, host.clientWidth || 860);
+        const height = Math.max(
+            MIN_HEIGHT,
+            maxX - minX + MARGIN.top + MARGIN.bottom + ROW,
+        );
+        const maxLength = d3.max([...cumulative.values()]) ?? 1;
+        const xScale = d3
+            .scaleLinear()
+            .domain([0, maxLength || 1])
+            .range([MARGIN.left, width - MARGIN.right]);
+        const yOffset = MARGIN.top - minX + ROW / 2;
+        const yOf = (node: d3.HierarchyPointNode<TNode>) => node.x + yOffset;
+        const target = queryLabel ? normalize(queryLabel) : '';
+        const isQuery = (node: d3.HierarchyPointNode<TNode>) =>
+            !!target && normalize(node.data.label).includes(target);
+
+        const svg = d3.select(svgElement);
+        svg.selectAll('*').remove();
+        svg
+            .attr('viewBox', `0 0 ${width} ${height}`)
+            .attr('width', '100%')
+            .attr('height', height)
+            .attr('role', 'img')
+            .attr('aria-label', 'Pohon filogenetik');
+
+        const zoomLayer = svg.append('g');
+
+        const zoom = d3
+            .zoom<SVGSVGElement, unknown>()
+            .scaleExtent([0.25, 8])
+            .on('zoom', (event) => {
+                zoomLayer.attr('transform', event.transform.toString());
+            });
+        zoomRef.current = zoom;
+        svg.call(zoom).on('dblclick.zoom', null);
+
+        // Sorot daun query di belakang garis pohon.
+        if (target) {
+            zoomLayer
+                .append('g')
+                .selectAll('rect')
+                .data(leaves.filter(isQuery))
+                .join('rect')
+                .attr('x', MARGIN.left - 24)
+                .attr('y', (node) => yOf(node) - ROW / 2)
+                .attr('width', width - MARGIN.left - 8)
+                .attr('height', ROW)
+                .attr('rx', 7)
+                .attr('fill', '#c9f2e5');
+        }
+
+        // Garis cabang siku (cladogram) dengan panjang cabang sebenarnya.
+        zoomLayer
+            .append('g')
+            .attr('fill', 'none')
+            .attr('stroke', '#6b7280')
+            .attr('stroke-width', 1.8)
+            .selectAll('path')
+            .data(pointRoot.links())
+            .join('path')
+            .attr('d', (link) => {
+                const sx = xScale(cumulative.get(link.source.data) ?? 0);
+                const sy = yOf(link.source);
+                const tx = xScale(cumulative.get(link.target.data) ?? 0);
+                const ty = yOf(link.target);
+                return `M${sx},${sy}H${tx}V${ty}`;
+            });
+
+        const nodes = zoomLayer
+            .append('g')
+            .selectAll('g')
+            .data(pointRoot.descendants())
+            .join('g')
+            .attr(
+                'transform',
+                (node) =>
+                    `translate(${xScale(cumulative.get(node.data) ?? 0)},${yOf(node)})`,
+            );
+
+        nodes
+            .filter((node) => !!node.children)
+            .append('circle')
+            .attr('r', 4)
+            .attr('fill', '#0f5f4a');
+
+        const leafNodes = nodes.filter((node) => !node.children);
+        leafNodes
+            .append('circle')
+            .attr('r', (node) => (isQuery(node) ? 6 : 5))
+            .attr('fill', (node) => (isQuery(node) ? '#0f5f4a' : '#6b7280'));
+
+        leafNodes
+            .append('text')
+            .attr('x', 12)
+            .attr('dy', '0.32em')
+            .style('font-size', '13px')
+            .style('fill', '#0b1b33')
+            .style('font-weight', (node) => (isQuery(node) ? 700 : 400))
+            .text((node) => {
+                const label = node.data.label.replace(/_/g, ' ');
+                const short = label.length > 38 ? `${label.slice(0, 37)}…` : label;
+                return `${short}${isQuery(node) ? ' — Query Target' : ''}`;
+            });
+
+        nodes
+            .filter((node) => !!node.children && node !== pointRoot && isSupport(node.data))
+            .append('text')
+            .attr('x', 6)
+            .attr('y', -8)
+            .style('font-size', '10px')
+            .style('fill', '#0f5f4a')
+            .style('font-weight', 600)
+            .text((node) => node.data.label);
+
+        nodes.append('title').text((node) => {
+            const parts: string[] = [];
+            if (node.data.label) parts.push(node.data.label.replace(/_/g, ' '));
+            else if (node.children) parts.push('Internal node');
+            if (node.children && isSupport(node.data)) parts.push(`Support: ${node.data.label}`);
+            if (node.data.len !== null) parts.push(`Branch length: ${node.data.len}`);
+            parts.push(`Root-to-tip distance: ${(cumulative.get(node.data) ?? 0).toFixed(5)}`);
+            if (isQuery(node)) parts.push('Query target');
+            return parts.join('\n');
+        });
+
+        zoomLayer
+            .append('text')
+            .attr('x', 4)
+            .attr('y', yOf(pointRoot) - 10)
+            .attr('font-size', 11)
+            .attr('fill', '#51607a')
+            .text('Root');
+    }, [parsed, queryLabel]);
+
+    const zoomBy = (factor: number) => {
+        const svg = svgRef.current;
+        const zoom = zoomRef.current;
+        if (!svg || !zoom) return;
+        d3.select(svg).transition().duration(180).call(zoom.scaleBy, factor);
+    };
+
+    const resetZoom = () => {
+        const svg = svgRef.current;
+        const zoom = zoomRef.current;
+        if (!svg || !zoom) return;
+        d3.select(svg)
+            .transition()
+            .duration(180)
+            .call(zoom.transform, d3.zoomIdentity);
+    };
 
     const exportSvg = () => {
-        const c = svgRef.current?.cloneNode(true) as SVGSVGElement | undefined; if (!c) return;
-        c.querySelector('#tg')?.removeAttribute('transform');
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([c.outerHTML], { type: 'image/svg+xml' }));
-        a.download = `${fileName.replace(/\.\w+$/, '')}_tree.svg`; a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        const source = svgRef.current;
+        if (!source) return;
+
+        const clone = source.cloneNode(true) as SVGSVGElement;
+        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        clone.querySelector('g')?.removeAttribute('transform');
+
+        const blob = new Blob([new XMLSerializer().serializeToString(clone)], {
+            type: 'image/svg+xml;charset=utf-8',
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${fileName.replace(/\.\w+$/, '') || 'tree'}_tree.svg`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
 
     return (
         <>
             <div className="tbar">
-                <button onClick={() => setT(p => ({ ...p, k: clamp(p.k * 1.25) }))} aria-label="Zoom in">+</button>
-                <button onClick={() => setT(p => ({ ...p, k: clamp(p.k * 0.8) }))} aria-label="Zoom out">−</button>
-                <button onClick={() => setT({ k: 1, x: 0, y: 0 })}>Reset</button>
+                <button onClick={() => zoomBy(1.25)} aria-label="Zoom in">+</button>
+                <button onClick={() => zoomBy(0.8)} aria-label="Zoom out">−</button>
+                <button onClick={resetZoom}>Reset</button>
                 <button onClick={exportSvg}>Export SVG</button>
             </div>
-            <p className="sub">Pohon IQ-TREE (Newick). Seret untuk menggeser, scroll untuk zoom, arahkan kursor ke node untuk detail.</p>
-            <div className="tree">
-                <svg ref={svgRef} xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${W} ${H}`} width="100%" fontFamily="Inter, sans-serif" role="img" aria-label="Pohon filogenetik"
-                    onPointerDown={e => { drag.current = { x: e.clientX, y: e.clientY, ox: t.x, oy: t.y }; e.currentTarget.setPointerCapture(e.pointerId); }}
-                    onPointerMove={e => { const d = drag.current; if (!d) return; const s = W / e.currentTarget.getBoundingClientRect().width; setT(p => ({ ...p, x: d.ox + (e.clientX - d.x) * s, y: d.oy + (e.clientY - d.y) * s })); }}
-                    onPointerUp={() => { drag.current = null; }}>
-                    <g id="tg" transform={`translate(${t.x} ${t.y}) scale(${t.k})`}>
-                        {m.leaves.filter(n => queryLabel && norm(n.label).includes(norm(queryLabel))).map(n => (
-                            <rect key={`q${n.id}`} x={L - 10} y={py(n) - 17} width={W - L} height={34} rx={6} fill="#c9f2e5" />
-                        ))}
-                        <g stroke="#6b7280" strokeWidth="2" fill="none">
-                            {m.nodes.filter(n => n.children.length).map(n => (
-                                <g key={`e${n.id}`}>
-                                    <path d={`M${px(n)} ${py(n.children[0])}V${py(n.children[n.children.length - 1])}`} />
-                                    {n.children.map(c => <path key={c.id} d={`M${px(n)} ${py(c)}H${px(c)}`} />)}
-                                </g>
-                            ))}
-                        </g>
-                        {m.nodes.map(n => {
-                            if (n.children.length) {
-                                if (n === m.root) return null;
-                                return (
-                                    <g key={`n${n.id}`}>
-                                        <circle cx={px(n)} cy={py(n)} r={4} fill="#0f5f4a"><title>{`Internal node${isSupport(n) ? `\nSupport: ${n.label}` : ''}${n.len !== null ? `\nBranch length: ${n.len}` : ''}`}</title></circle>
-                                        {isSupport(n) && <text x={px(n) + 6} y={py(n) - 6} fontSize="10" fill="#0f5f4a" fontWeight="600">{n.label}</text>}
-                                    </g>
-                                );
-                            }
-                            const q = !!queryLabel && norm(n.label).includes(norm(queryLabel));
-                            return (
-                                <g key={`n${n.id}`}>
-                                    <circle cx={px(n)} cy={py(n)} r={q ? 6 : 5} fill={q ? '#0f5f4a' : '#6b7280'}>
-                                        <title>{`${n.label}${m.hasLen ? `\nRoot-to-tip distance: ${+n.x.toFixed(5)}` : ''}${n.len !== null ? `\nBranch length: ${n.len}` : ''}${q ? '\nQuery target' : ''}`}</title>
-                                    </circle>
-                                    <text x={px(n) + 12} y={py(n) + 5} fontSize="14" fill="#0b1b33" fontWeight={q ? 600 : 400}>{n.label.replace(/_/g, ' ')}{q ? ' — Query Target' : ''}</text>
-                                </g>
-                            );
-                        })}
-                        <text x="4" y={py(m.root) - 8} fontSize="11" fill="#51607a">Root</text>
-                    </g>
-                </svg>
+            <p className="sub">
+                Pohon filogenetik IQ-TREE (Newick) dirender dengan D3.js.
+                Seret untuk menggeser, scroll untuk zoom, arahkan kursor ke node untuk detail.
+            </p>
+            <div className="tree" ref={hostRef}>
+                {parsed.error ? (
+                    <div className="empty">{parsed.error}</div>
+                ) : (
+                    <svg ref={svgRef} />
+                )}
             </div>
         </>
     );

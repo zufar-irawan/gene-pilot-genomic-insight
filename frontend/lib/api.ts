@@ -1,73 +1,175 @@
 /**
- * Lapisan API Gene Pilot. KONTRAK USULAN FRONTEND: backend belum memiliki endpoint ini
- * (routes/analyse.py saat ini baru POST /analyse/ yang mengembalikan 0). Sesuaikan salah satu sisi.
+ * Lapisan API Gene Pilot (Axios).
  *
- *  POST /auth/login                 {username,password}       -> LoginResponse
- *  POST /analyse/validate           multipart(file)           -> ValidateResponse
- *  POST /analyse/nucleotide         {uploadId}                -> NucleotideResult
- *  POST /analyse/phylogeny          {uploadId}                -> PhylogenyResult
- *  POST /analyse/literature         {description}             -> LiteratureResult
- *  POST /analyses                   SavePayload               -> {id}
- *  GET  /analyses?page=&q=                                    -> AnalysisList
- *  GET  /analyses/{id}                                        -> SavedAnalysis
- *  GET  /analyses/{id}/report                                 -> PDF
- * JSON memakai camelCase (di Pydantic: alias_generator=to_camel). Error: {"message": "..."}.
+ * Kontrak backend (FastAPI):
+ *  POST /auth/login              {email,password}            -> {access_token, token_type}
+ *  GET  /auth/me                                             -> User
+ *  POST /analyse/analisis_atgc   multipart(fasta_file)       -> AnalisisAtgcResult
+ *  POST /analyse/deskripsi       {dna, analisis_id}          -> DeskripsiResult
+ *  POST /analyse/pohon           {dna, analisis_id, blast_records} -> PohonResult
+ *  POST /analyse/literatur       {blast_records, ...}        -> Article[]
+ *  GET  /analyse/riwayat                                     -> RiwayatItem[]
+ *  GET  /analyse/riwayat/{id}                                -> DetailAnalisis
  */
-import type { Api, ValidateResponse } from './types';
+import axios, { type AxiosProgressEvent } from 'axios';
+import type {
+    AnalisisAtgcResult,
+    Api,
+    Article,
+    DeskripsiPayload,
+    DeskripsiResult,
+    DetailAnalisis,
+    LiteraturPayload,
+    LiteratureResult,
+    LoginResponse,
+    PohonPayload,
+    PohonResult,
+    RiwayatItem,
+    TokenResponse,
+    User,
+} from './types';
 
-export const DEMO = process.env.NEXT_PUBLIC_DEMO === '1';
 const BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000').replace(/\/$/, '');
 
 export class ApiError extends Error {
     status: number;
-    constructor(message: string, status: number) { super(message); this.status = status; }
-}
-let token: string | null = null;
-export const setToken = (t: string | null) => { token = t; };
 
-async function req<T>(path: string, opts: { method?: string; json?: unknown; raw?: boolean } = {}): Promise<T> {
-    const headers: Record<string, string> = {};
-    if (token) headers.Authorization = `Bearer ${token}`;
-    if (opts.json !== undefined) headers['Content-Type'] = 'application/json';
-    let r: Response;
-    try {
-        r = await fetch(BASE + path, { method: opts.method ?? 'GET', headers, body: opts.json !== undefined ? JSON.stringify(opts.json) : undefined });
-    } catch { throw new ApiError('Backend tidak dapat dihubungi', 0); }
-    if (!r.ok) {
-        let m = r.statusText;
-        try { const j = await r.json(); m = j.message ?? j.detail ?? m; } catch { /* body bukan JSON */ }
-        throw new ApiError(typeof m === 'string' && m ? m : `Error ${r.status}`, r.status);
+    constructor(message: string, status: number) {
+        super(message);
+        this.name = 'ApiError';
+        this.status = status;
     }
-    return (opts.raw ? await r.blob() : await r.json()) as T;
 }
-const post = <T,>(path: string, json: unknown) => req<T>(path, { method: 'POST', json });
 
-export const realApi: Api = {
-    login: (username, password) => post('/auth/login', { username, password }),
-    validateFasta: (file, onProgress) => new Promise<ValidateResponse>((resolve, reject) => {
-        const x = new XMLHttpRequest();
-        x.open('POST', `${BASE}/analyse/validate`);
-        if (token) x.setRequestHeader('Authorization', `Bearer ${token}`);
-        x.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
-        x.onload = () => {
-            try {
-                const j = JSON.parse(x.responseText);
-                if (x.status < 300) resolve(j); else reject(new ApiError(j.message ?? j.detail ?? `Error ${x.status}`, x.status));
-            } catch { reject(new ApiError('Respons backend tidak valid', x.status)); }
-        };
-        x.onerror = () => reject(new ApiError('Backend tidak dapat dihubungi', 0));
-        const f = new FormData(); f.append('file', file); x.send(f);
-    }),
-    nucleotide: uploadId => post('/analyse/nucleotide', { uploadId }),
-    phylogeny: uploadId => post('/analyse/phylogeny', { uploadId }),
-    literature: description => post('/analyse/literature', { description }),
-    saveAnalysis: p => post('/analyses', p),
-    listAnalyses: ({ page, q }) => req(`/analyses?page=${page}&q=${encodeURIComponent(q)}`),
-    getAnalysis: id => req(`/analyses/${encodeURIComponent(id)}`),
-    downloadReport: id => req(`/analyses/${encodeURIComponent(id)}/report`, { raw: true }),
+let token: string | null = null;
+export const setToken = (value: string | null) => {
+    token = value;
 };
 
-/** Mock hanya dimuat (dynamic import) saat NEXT_PUBLIC_DEMO=1, jadi tidak ikut jalur produksi. */
+/** Instance Axios tunggal untuk seluruh aplikasi. */
+const client = axios.create({ baseURL: BASE });
+
+// Token disisipkan otomatis ke setiap request.
+client.interceptors.request.use((config) => {
+    if (token) config.headers.Authorization = `Bearer ${token}`;
+    return config;
+});
+
+/** Ubah error Axios/FastAPI menjadi ApiError dengan pesan yang ramah. */
+function toApiError(error: unknown): ApiError {
+    if (error instanceof ApiError) return error;
+
+    if (axios.isAxiosError(error)) {
+        const status = error.response?.status ?? 0;
+        const data = error.response?.data as
+            | { detail?: unknown; message?: unknown }
+            | undefined;
+        let detail = data?.detail ?? data?.message;
+
+        if (Array.isArray(detail)) {
+            detail = detail
+                .map((item) => {
+                    if (typeof item === 'string') return item;
+                    if (item && typeof item === 'object' && 'msg' in item) {
+                        return String((item as { msg?: unknown }).msg);
+                    }
+                    return String(item);
+                })
+                .join('; ');
+        }
+
+        if (!error.response) {
+            return new ApiError('Backend tidak dapat dihubungi', 0);
+        }
+
+        const message =
+            typeof detail === 'string' && detail
+                ? detail
+                : error.message || `Error ${status}`;
+
+        return new ApiError(message, status);
+    }
+
+    return new ApiError(
+        error instanceof Error ? error.message : 'Terjadi kesalahan',
+        0,
+    );
+}
+
+async function get<T>(path: string): Promise<T> {
+    try {
+        const response = await client.get<T>(path);
+        return response.data;
+    } catch (error) {
+        throw toApiError(error);
+    }
+}
+
+async function post<T>(path: string, body: unknown): Promise<T> {
+    try {
+        const response = await client.post<T>(path, body);
+        return response.data;
+    } catch (error) {
+        throw toApiError(error);
+    }
+}
+
+export const realApi: Api = {
+    async login(email, password): Promise<LoginResponse> {
+        const result = await post<TokenResponse>('/auth/login', { email, password });
+        setToken(result.access_token);
+
+        const user = await get<User>('/auth/me');
+        return { token: result.access_token, user };
+    },
+
+    me: () => get<User>('/auth/me'),
+
+    async analisisAtgc(file, onProgress): Promise<AnalisisAtgcResult> {
+        const form = new FormData();
+        form.append('fasta_file', file);
+
+        try {
+            const response = await client.post<AnalisisAtgcResult>(
+                '/analyse/analisis_atgc',
+                form,
+                {
+                    onUploadProgress: (event: AxiosProgressEvent) => {
+                        if (event.total) {
+                            onProgress(Math.min(event.loaded / event.total, 1));
+                        }
+                    },
+                },
+            );
+
+            onProgress(1);
+            return response.data;
+        } catch (error) {
+            throw toApiError(error);
+        }
+    },
+
+    deskripsi: (payload: DeskripsiPayload) =>
+        post<DeskripsiResult>('/analyse/deskripsi', payload),
+
+    pohon: (payload: PohonPayload) =>
+        post<PohonResult>('/analyse/pohon', payload),
+
+    async literatur(payload: LiteraturPayload): Promise<LiteratureResult> {
+        const result = await post<Article[] | LiteratureResult>(
+            '/analyse/literatur',
+            payload,
+        );
+        return Array.isArray(result) ? { articles: result } : result;
+    },
+
+    riwayat: () => get<RiwayatItem[]>('/analyse/riwayat'),
+
+    detail: (id: string) =>
+        get<DetailAnalisis>(`/analyse/riwayat/${encodeURIComponent(id)}`),
+};
+
+/** Dipertahankan sebagai fungsi async agar pemanggil lama tidak perlu berubah. */
 export async function getApi(): Promise<Api> {
-    return DEMO ? (await import('./mock')).mockApi : realApi;
+    return realApi;
 }

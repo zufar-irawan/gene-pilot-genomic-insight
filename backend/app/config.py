@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 300
 
+    # Frontend (CORS). Pisahkan beberapa origin dengan koma.
+    FRONTEND_ORIGINS: str = "http://localhost:3000"
+
     # R2
     R2_ACCOUNT_ID: str
     R2_ACCESS_KEY_ID: str

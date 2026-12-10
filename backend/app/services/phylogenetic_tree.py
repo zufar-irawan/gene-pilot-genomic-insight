@@ -39,10 +39,11 @@ def saring_hit(
     maks_per_spesies=MAKS_PER_SPESIES
 ):
     kandidat = []
+    query_length = blast_record.query_length or 1
     for aln in blast_record.alignments:
         hsp = aln.hsps[0]
-        identity = hsp.identities / hsp.align_length
-        coverage = (hsp.query_end - hsp.query_start + 1) / blast_record.query_length
+        identity = hsp.identities / hsp.align_length if hsp.align_length else 0
+        coverage = (hsp.query_end - hsp.query_start + 1) / query_length
         if identity < min_identity or coverage < min_coverage or hsp.expect > max_evalue:
             continue
         kandidat.append({

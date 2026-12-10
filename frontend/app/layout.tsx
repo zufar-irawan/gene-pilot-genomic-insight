@@ -11,7 +11,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="id" className={inter.variable}>
       <body>
-        {process.env.NEXT_PUBLIC_DEMO === '1' && <div className="demo">MODE DEMO: data pada halaman ini bukan hasil analisis nyata</div>}
         <AppProvider>{children}</AppProvider>
       </body>
     </html>

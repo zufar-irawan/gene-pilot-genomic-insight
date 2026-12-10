@@ -37,14 +37,36 @@ async def analisis_atgc(
 ):
     filename = Path(fasta_file.filename or "").name
 
-    if Path(filename).suffix.lower() not in [".fasta", ".fa", ".fas"]:
+    # Samakan dengan ekstensi yang diterima frontend.
+    if Path(filename).suffix.lower() not in [".fasta", ".fa", ".fas", ".fna", ".txt"]:
         raise HTTPException(
             status_code=400,
             detail="Invalid FASTA file"
         )
 
     # FASTA to String
-    dna = await fasta_parser(fasta_file)
+    try:
+        dna = await fasta_parser(fasta_file)
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail="File FASTA tidak dapat dibaca",
+        )
+
+    if not dna:
+        raise HTTPException(
+            status_code=400,
+            detail="File FASTA tidak berisi sekuens DNA yang valid"
+        )
+
+    # Normalisasi agar basa lowercase ikut terhitung (A/T/G/C).
+    dna = "".join(dna.split()).upper()
+
+    if not dna:
+        raise HTTPException(
+            status_code=400,
+            detail="File FASTA tidak berisi sekuens DNA yang valid"
+        )
 
     # Analisis Nukleotida
     analisis_atgc = services.analisis_atgc(dna)
@@ -183,6 +205,7 @@ def detail_riwayat_analisis(
 
 @router.post("/literatur")
 def literatur(payload: LiteraturRequest):
+    # Accession berasal dari Blast_Record /deskripsi, atau dari riwayat.
     literatur = services.sequence_to_literature(
         payload.accession,
         definition=payload.definition,

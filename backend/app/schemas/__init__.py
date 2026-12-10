@@ -20,7 +20,6 @@ from .history import (
 )
 
 from .user import (
-    UserRegister,
     UserLogin,
     UserResponse,
     TokenResponse

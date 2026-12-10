@@ -1,107 +1,566 @@
 'use client';
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+    createContext,
+    useCallback,
+    useContext,
+    useEffect,
+    useRef,
+    useState,
+    type ReactNode,
+} from 'react';
 import { getApi, setToken } from './api';
-import type { LiteratureResult, NucleotideResult, PhylogenyResult, Stage, StageKey, User, ValidateResponse } from './types';
+import type {
+    AnalisisAtgcResult,
+    DeskripsiResult,
+    DetailAnalisis,
+    LiteratureResult,
+    PohonResult,
+    Stage,
+    StageKey,
+    User,
+} from './types';
 
-interface Upload { status: 'idle' | 'uploading' | 'valid' | 'invalid' | 'error'; file: File | null; progress: number; info: ValidateResponse | null; error: string | null }
-interface SaveState { status: 'idle' | 'saving' | 'saved' | 'error'; error: string | null }
-interface State {
-    ready: boolean; user: User | null; guest: boolean; fileName: string; analysisId: string | null;
-    upload: Upload; nuc: Stage<NucleotideResult>; phy: Stage<PhylogenyResult>; lit: Stage<LiteratureResult>; save: SaveState;
+interface UploadState {
+    status: 'idle' | 'uploading' | 'valid' | 'invalid' | 'error';
+    file: File | null;
+    progress: number;
+    error: string | null;
+    sizeBytes: number | null;
 }
+
+interface State {
+    ready: boolean;
+    user: User | null;
+    fileName: string;
+    analysisId: string | null;
+    upload: UploadState;
+    atgc: Stage<AnalisisAtgcResult>;
+    deskripsi: Stage<DeskripsiResult>;
+    pohon: Stage<PohonResult>;
+    literatur: Stage<LiteratureResult>;
+    running: boolean;
+}
+
 const none = <T,>(): Stage<T> => ({ status: 'idle', data: null, error: null });
-const noUpload: Upload = { status: 'idle', file: null, progress: 0, info: null, error: null };
-const initial: State = { ready: false, user: null, guest: false, fileName: '', analysisId: null, upload: noUpload, nuc: none(), phy: none(), lit: none(), save: { status: 'idle', error: null } };
-const msg = (e: unknown) => (e instanceof Error ? e.message : 'Terjadi kesalahan');
+const noUpload: UploadState = {
+    status: 'idle',
+    file: null,
+    progress: 0,
+    error: null,
+    sizeBytes: null,
+};
+const initial: State = {
+    ready: false,
+    user: null,
+    fileName: '',
+    analysisId: null,
+    upload: noUpload,
+    atgc: none(),
+    deskripsi: none(),
+    pohon: none(),
+    literatur: none(),
+    running: false,
+};
+
+const msg = (error: unknown) =>
+    error instanceof Error ? error.message : 'Terjadi kesalahan';
 
 interface Ctx extends State {
     allDone: boolean;
-    login(u: string, p: string): Promise<void>;
-    enterGuest(): void;
+    hasError: boolean;
+    login(email: string, password: string): Promise<void>;
     logout(): void;
-    pickFile(f: File | undefined): Promise<void>;
+    pickFile(file: File | undefined): Promise<void>;
     removeFile(): void;
-    start(): void;
-    retry(k: StageKey): void;
-    save_(): Promise<void>;
+    start(): Promise<void>;
+    retry(key: StageKey): void;
     loadSaved(id: string): Promise<void>;
 }
+
 const AppCtx = createContext<Ctx | null>(null);
-export const useApp = () => { const c = useContext(AppCtx); if (!c) throw new Error('useApp di luar AppProvider'); return c; };
+export const useApp = () => {
+    const context = useContext(AppCtx);
+    if (!context) throw new Error('useApp di luar AppProvider');
+    return context;
+};
 
 export function AppProvider({ children }: { children: ReactNode }) {
-    const [s, setS] = useState<State>(initial);
-    const ref = useRef(s); ref.current = s;
-    const patch = (p: Partial<State>) => setS(prev => ({ ...prev, ...p }));
+    const [state, setState] = useState<State>(initial);
+    const ref = useRef(state);
+    ref.current = state;
+    /** Penanda eksekusi: mencegah respons pipeline lama menimpa analisis baru. */
+    const runRef = useRef(0);
+
+    const patch = (partial: Partial<State>) =>
+        setState((prev) => ({ ...prev, ...partial }));
 
     useEffect(() => {
-        try {
-            const raw = sessionStorage.getItem('gp-session');
-            if (raw) { const j = JSON.parse(raw); setToken(j.token ?? null); setS(p => ({ ...p, user: j.user, guest: !!j.guest, ready: true })); return; }
-        } catch { /* sesi rusak: abaikan */ }
-        setS(p => ({ ...p, ready: true }));
+        let alive = true;
+
+        (async () => {
+            try {
+                const raw = sessionStorage.getItem('gp-session');
+                if (raw) {
+                    const session = JSON.parse(raw) as { token?: string };
+                    if (session.token) {
+                        setToken(session.token);
+                        const user = await (await getApi()).me();
+                        if (alive) {
+                            setState((prev) => ({ ...prev, user, ready: true }));
+                        }
+                        return;
+                    }
+                }
+            } catch {
+                setToken(null);
+                sessionStorage.removeItem('gp-session');
+            }
+
+            if (alive) setState((prev) => ({ ...prev, ready: true }));
+        })();
+
+        return () => {
+            alive = false;
+        };
     }, []);
 
-    const run = useCallback(async (from: StageKey, uploadId: string, phyData: PhylogenyResult | null) => {
+    /**
+     * Menjalankan pipeline secara berurutan:
+     * /analisis_atgc -> /deskripsi -> /pohon -> /literatur.
+     *
+     * Semua panggilan memakai await sehingga UI tetap responsif dan setiap
+     * tahap dapat menampilkan animasi loading-nya sendiri.
+     */
+    const runPipeline = useCallback(async (from: StageKey, file: File | null) => {
         const api = await getApi();
-        const order: StageKey[] = ['nuc', 'phy', 'lit'];
-        let phy = phyData;
-        const set = (k: StageKey, st: Stage<unknown>) => setS(p => ({ ...p, [k]: st }) as State);
-        for (const k of order.slice(order.indexOf(from))) {
-            set(k, { status: 'loading', data: null, error: null });
+        const runId = ++runRef.current;
+        const alive = () => runRef.current === runId;
+        const current = ref.current;
+
+        let atgc = current.atgc.data;
+        let deskripsi = current.deskripsi.data;
+        let analysisId = current.analysisId;
+
+        const setStage = <T,>(key: StageKey, stage: Stage<T>) => {
+            if (!alive()) return;
+            setState((prev) => ({ ...prev, [key]: stage }) as State);
+        };
+        const fail = (key: StageKey, error: unknown) => {
+            setStage(key, { status: 'error', data: null, error: msg(error) });
+        };
+        const stop = () => {
+            if (alive()) setState((prev) => ({ ...prev, running: false }));
+        };
+
+        if (from === 'atgc') {
+            if (!file) {
+                fail('atgc', new Error('File FASTA tidak tersedia. Unggah file baru untuk memulai.'));
+                stop();
+                return;
+            }
+
+            setState((prev) => ({
+                ...prev,
+                fileName: file.name,
+                analysisId: null,
+                upload: {
+                    status: 'uploading',
+                    file,
+                    progress: 0,
+                    error: null,
+                    sizeBytes: file.size,
+                },
+                atgc: { status: 'loading', data: null, error: null },
+                deskripsi: none(),
+                pohon: none(),
+                literatur: none(),
+                running: true,
+            }));
+
             try {
-                let data: unknown;
-                if (k === 'nuc') data = await api.nucleotide(uploadId);
-                else if (k === 'phy') { phy = await api.phylogeny(uploadId); data = phy; }
-                else { if (!phy) throw new Error('Deskripsi sekuens belum tersedia'); data = await api.literature(phy.description); }
-                set(k, { status: 'done', data, error: null });
-            } catch (e) { set(k, { status: 'error', data: null, error: msg(e) }); return; }
+                atgc = await api.analisisAtgc(file, (progress) => {
+                    if (!alive()) return;
+                    setState((prev) => ({
+                        ...prev,
+                        upload: { ...prev.upload, progress },
+                    }));
+                });
+            } catch (error) {
+                if (alive()) {
+                    setState((prev) => ({
+                        ...prev,
+                        upload: { ...prev.upload, status: 'error', error: msg(error) },
+                        atgc: { status: 'error', data: null, error: msg(error) },
+                        running: false,
+                    }));
+                }
+                return;
+            }
+
+            if (!alive()) return;
+            analysisId = atgc.analisis_id;
+            setState((prev) => ({
+                ...prev,
+                analysisId,
+                atgc: { status: 'done', data: atgc, error: null },
+                upload: {
+                    ...prev.upload,
+                    status: 'valid',
+                    progress: 1,
+                    error: null,
+                    sizeBytes: file.size,
+                },
+            }));
+        } else {
+            setState((prev) => ({ ...prev, running: true }));
+        }
+
+        if (from === 'atgc' || from === 'deskripsi') {
+            if (!atgc) {
+                fail('deskripsi', new Error('Hasil analisis ATGC belum tersedia.'));
+                stop();
+                return;
+            }
+
+            setStage('deskripsi', { status: 'loading', data: null, error: null });
+            try {
+                deskripsi = await api.deskripsi({
+                    dna: atgc.dna,
+                    analisis_id: analysisId ?? atgc.analisis_id,
+                });
+            } catch (error) {
+                fail('deskripsi', error);
+                stop();
+                return;
+            }
+
+            if (!alive()) return;
+            setStage('deskripsi', { status: 'done', data: deskripsi, error: null });
+        }
+
+        if (from !== 'literatur') {
+            if (!atgc || !deskripsi) {
+                fail('pohon', new Error('Data deskripsi belum tersedia untuk membangun pohon.'));
+                stop();
+                return;
+            }
+
+            setStage('pohon', { status: 'loading', data: null, error: null });
+            try {
+                const result = await api.pohon({
+                    dna: atgc.dna,
+                    analisis_id: analysisId ?? atgc.analisis_id,
+                    blast_records: deskripsi.Blast_Record,
+                });
+                if (result.error) throw new Error(result.error);
+                if (!alive()) return;
+                setStage('pohon', { status: 'done', data: result, error: null });
+            } catch (error) {
+                // Pohon gagal tidak menghentikan pencarian literatur.
+                fail('pohon', error);
+                if (!alive()) return;
+            }
+        }
+
+        if (!deskripsi) {
+            fail('literatur', new Error('Data deskripsi belum tersedia untuk mencari literatur.'));
+            stop();
+            return;
+        }
+
+        setStage('literatur', { status: 'loading', data: null, error: null });
+        try {
+            const result = await api.literatur({
+                blast_records: deskripsi.Blast_Record,
+                accession: deskripsi.Accession,
+                definition: deskripsi.Definition,
+                organism: deskripsi.Organism,
+                analisis_id: analysisId ?? atgc?.analisis_id,
+            });
+            if (!alive()) return;
+            setStage('literatur', { status: 'done', data: result, error: null });
+        } catch (error) {
+            fail('literatur', error);
+            stop();
+            return;
+        }
+
+        stop();
+    }, []);
+
+    /** Memuat riwayat lalu WAJIB meminta ulang literatur terbaru. */
+    const loadSaved = useCallback(async (id: string) => {
+        const api = await getApi();
+        const runId = ++runRef.current;
+        const alive = () => runRef.current === runId;
+
+        const detail: DetailAnalisis = await api.detail(id);
+        if (!alive()) return;
+
+        const atgc: AnalisisAtgcResult | null = detail.sekuens
+            ? {
+                analisis_id: detail.id,
+                jumlah_a: detail.sekuens.jumlah_a,
+                jumlah_t: detail.sekuens.jumlah_t,
+                jumlah_g: detail.sekuens.jumlah_g,
+                jumlah_c: detail.sekuens.jumlah_c,
+                panjang_dna: detail.sekuens.panjang,
+                gc_konten: detail.sekuens.konten_gc,
+                at_konten: detail.sekuens.konten_at,
+                dna: detail.sekuens.sequence_dna,
+            }
+            : null;
+
+        const deskripsi: DeskripsiResult | null = detail.deskripsi_sekuens
+            ? {
+                analisis_id: detail.id,
+                LOCUS: detail.deskripsi_sekuens.locus,
+                Definition: detail.deskripsi_sekuens.definition,
+                Organism: detail.deskripsi_sekuens.organism,
+                Authors: detail.deskripsi_sekuens.author,
+                Accession: detail.deskripsi_sekuens.accession ?? '',
+                // Blast_Record tidak disimpan di riwayat; literatur memakai accession.
+                Blast_Record: { query_length: 0, alignments: [] },
+            }
+            : null;
+
+        const pohon: PohonResult | null = detail.filogenetik
+            ? {
+                analisis_id: detail.id,
+                newick: detail.filogenetik.newick,
+                pohon: detail.filogenetik.pohon,
+                model: detail.filogenetik.model,
+                jumlah_sekuens: detail.filogenetik.jumlah_sekuens,
+                parameter: {
+                    min_identity: 0,
+                    min_coverage: 0,
+                    max_evalue: 0,
+                    bootstrap: detail.filogenetik.bootstrap,
+                },
+                sekuens_dipakai: detail.filogenetik.sekuens.map((sequence) => ({
+                    accession: sequence.accession,
+                    spesies: sequence.spesie,
+                    identity: sequence.identity,
+                    coverage: sequence.coverage,
+                    evalue: sequence.evalue,
+                })),
+            }
+            : null;
+
+        setState((prev) => ({
+            ...prev,
+            ready: true,
+            fileName: detail.filename ?? '',
+            analysisId: detail.id,
+            upload: {
+                status: 'valid',
+                file: null,
+                progress: 1,
+                error: null,
+                sizeBytes: null,
+            },
+            atgc: atgc ? { status: 'done', data: atgc, error: null } : none(),
+            deskripsi: deskripsi ? { status: 'done', data: deskripsi, error: null } : none(),
+            pohon: pohon ? { status: 'done', data: pohon, error: null } : none(),
+            literatur: { status: 'loading', data: null, error: null },
+            running: true,
+        }));
+
+        const accession =
+            detail.deskripsi_sekuens?.accession ??
+            detail.filogenetik?.sekuens?.[0]?.accession ??
+            '';
+
+        if (!accession) {
+            if (alive()) {
+                setState((prev) => ({
+                    ...prev,
+                    literatur: {
+                        status: 'error',
+                        data: null,
+                        error: 'Accession tidak tersimpan pada analisis ini, literatur tidak dapat dimuat ulang.',
+                    },
+                    running: false,
+                }));
+            }
+            return;
+        }
+
+        try {
+            const literatur = await api.literatur({
+                accession,
+                definition: detail.deskripsi_sekuens?.definition,
+                organism: detail.deskripsi_sekuens?.organism,
+                analisis_id: detail.id,
+            });
+            if (!alive()) return;
+            setState((prev) => ({
+                ...prev,
+                literatur: { status: 'done', data: literatur, error: null },
+                running: false,
+            }));
+        } catch (error) {
+            if (!alive()) return;
+            setState((prev) => ({
+                ...prev,
+                literatur: { status: 'error', data: null, error: msg(error) },
+                running: false,
+            }));
         }
     }, []);
 
     const value: Ctx = {
-        ...s,
-        allDone: s.nuc.status === 'done' && s.phy.status === 'done' && s.lit.status === 'done',
-        async login(u, p) {
-            const r = await (await getApi()).login(u, p);
-            setToken(r.token); sessionStorage.setItem('gp-session', JSON.stringify({ token: r.token, user: r.user, guest: false }));
-            patch({ user: r.user, guest: false });
+        ...state,
+        allDone:
+            state.atgc.status === 'done' &&
+            state.deskripsi.status === 'done' &&
+            state.pohon.status === 'done' &&
+            state.literatur.status === 'done',
+        hasError:
+            state.atgc.status === 'error' ||
+            state.deskripsi.status === 'error' ||
+            state.pohon.status === 'error' ||
+            state.literatur.status === 'error',
+
+        async login(email, password) {
+            const result = await (await getApi()).login(email, password);
+            setToken(result.token);
+            sessionStorage.setItem('gp-session', JSON.stringify({ token: result.token }));
+            patch({ user: result.user });
         },
-        enterGuest() {
-            const user = { name: 'Guest Researcher', title: 'Mode tamu' };
-            sessionStorage.setItem('gp-session', JSON.stringify({ user, guest: true })); patch({ user, guest: true });
+
+        logout() {
+            runRef.current += 1;
+            setToken(null);
+            sessionStorage.removeItem('gp-session');
+            setState({ ...initial, ready: true });
         },
-        logout() { setToken(null); sessionStorage.removeItem('gp-session'); setS({ ...initial, ready: true }); },
+
         async pickFile(file) {
             if (!file) return;
-            patch({ upload: { status: 'uploading', file, progress: 0, info: null, error: null } });
+
+            const name = file.name.toLowerCase();
+            const allowed = ['.fasta', '.fa', '.fas', '.fna', '.txt'];
+            if (!allowed.some((suffix) => name.endsWith(suffix))) {
+                patch({
+                    upload: {
+                        status: 'invalid',
+                        file,
+                        progress: 0,
+                        error: 'Ekstensi file harus .fasta, .fa, .fas, .fna, atau .txt.',
+                        sizeBytes: file.size,
+                    },
+                });
+                return;
+            }
+
+            patch({
+                upload: {
+                    status: 'uploading',
+                    file,
+                    progress: 0,
+                    error: null,
+                    sizeBytes: file.size,
+                },
+            });
+
             try {
-                const info = await (await getApi()).validateFasta(file, p => setS(prev => ({ ...prev, upload: { ...prev.upload, progress: p } })));
-                patch({ upload: info.valid ? { status: 'valid', file, progress: 1, info, error: null } : { status: 'invalid', file, progress: 1, info, error: info.error ?? 'File ini bukan FASTA yang valid.' } });
-            } catch (e) { patch({ upload: { status: 'error', file, progress: 0, info: null, error: msg(e) } }); }
+                const text = await file.text();
+                const trimmed = text.trimStart();
+                if (!trimmed.startsWith('>')) {
+                    throw new Error('Header FASTA (diawali ">") tidak ditemukan.');
+                }
+
+                const sequence = trimmed
+                    .split('>')[1]
+                    ?.split(/\r?\n/)
+                    .slice(1)
+                    .join('')
+                    .replace(/\s/g, '') ?? '';
+                if (!sequence) throw new Error('Sekuens DNA tidak ditemukan di dalam file.');
+
+                runRef.current += 1;
+                patch({
+                    upload: {
+                        status: 'valid',
+                        file,
+                        progress: 0,
+                        error: null,
+                        sizeBytes: file.size,
+                    },
+                    fileName: file.name,
+                    analysisId: null,
+                    atgc: none(),
+                    deskripsi: none(),
+                    pohon: none(),
+                    literatur: none(),
+                    running: false,
+                });
+            } catch (error) {
+                patch({
+                    upload: {
+                        status: 'invalid',
+                        file,
+                        progress: 0,
+                        error: msg(error),
+                        sizeBytes: file.size,
+                    },
+                });
+            }
         },
-        removeFile() { patch({ upload: noUpload }); },
-        start() {
-            const { upload } = ref.current;
-            if (upload.status !== 'valid' || !upload.info?.uploadId || !upload.file) return;
-            patch({ fileName: upload.file.name, analysisId: null, nuc: none(), phy: none(), lit: none(), save: { status: 'idle', error: null } });
-            void run('nuc', upload.info.uploadId, null);
+
+        removeFile() {
+            runRef.current += 1;
+            patch({
+                upload: noUpload,
+                fileName: '',
+                analysisId: null,
+                atgc: none(),
+                deskripsi: none(),
+                pohon: none(),
+                literatur: none(),
+                running: false,
+            });
         },
-        retry(k) { const c = ref.current; const id = c.upload.info?.uploadId; if (id) void run(k, id, k === 'lit' ? c.phy.data : null); },
-        async save_() {
-            const c = ref.current;
-            if (c.save.status === 'saving' || !c.nuc.data || !c.phy.data || !c.lit.data) return;
-            patch({ save: { status: 'saving', error: null } });
-            try {
-                const r = await (await getApi()).saveAnalysis({ filename: c.fileName, uploadId: c.upload.info?.uploadId, nucleotide: c.nuc.data, phylogeny: c.phy.data, literature: c.lit.data });
-                patch({ analysisId: r.id, save: { status: 'saved', error: null } });
-            } catch (e) { patch({ save: { status: 'error', error: msg(e) } }); }
+
+        async start() {
+            const file = ref.current.upload.file;
+            if (!file) return;
+
+            // Set status awal secara sinkron agar halaman /results langsung
+            // menampilkan animasi loading, bukan keadaan "belum ada analisis".
+            patch({
+                fileName: file.name,
+                analysisId: null,
+                upload: {
+                    status: 'uploading',
+                    file,
+                    progress: 0,
+                    error: null,
+                    sizeBytes: file.size,
+                },
+                atgc: { status: 'loading', data: null, error: null },
+                deskripsi: none(),
+                pohon: none(),
+                literatur: none(),
+                running: true,
+            });
+
+            await runPipeline('atgc', file);
         },
-        async loadSaved(id) {
-            const r = await (await getApi()).getAnalysis(id);
-            const done = <T,>(data: T): Stage<T> => ({ status: 'done', data, error: null });
-            patch({ fileName: r.filename, analysisId: r.id, save: { status: 'saved', error: null }, nuc: done(r.nucleotide), phy: done(r.phylogeny), lit: done(r.literature) });
+
+        retry(key) {
+            const current = ref.current;
+            if (current.running) return;
+            if (key === 'atgc') {
+                void runPipeline('atgc', current.upload.file);
+            } else {
+                void runPipeline(key, null);
+            }
         },
+
+        loadSaved,
     };
+
     return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }

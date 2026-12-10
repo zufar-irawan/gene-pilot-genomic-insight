@@ -62,6 +62,7 @@ def simpan_deskripsi(
     deskripsi.definition = hasil["Definition"]
     deskripsi.organism = hasil["Organism"]
     deskripsi.author = hasil["Authors"]
+    deskripsi.accession = hasil["Accession"]
 
     simpan(db)
     db.refresh(analisis)

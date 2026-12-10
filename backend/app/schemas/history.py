@@ -25,6 +25,7 @@ class RiwayatAnalisisItem(BaseModel):
     # Field ringkas yang diambil dari relasi sekuens / deskripsi_sekuens.
     definition: str | None = None
     organism: str | None = None
+    accession: str | None = None
     sekuens: RingkasanSekuens | None = None
 
     @model_validator(mode="before")
@@ -49,6 +50,10 @@ class RiwayatAnalisisItem(BaseModel):
                 getattr(deskripsi, "organism", None)
                 if deskripsi else None
             ),
+            "accession": (
+                getattr(deskripsi, "accession", None)
+                if deskripsi else None
+            ),
             "panjang": (
                 getattr(sekuens, "panjang", None)
                 if sekuens else None
@@ -68,6 +73,7 @@ class DetailDeskripsiSekuens(BaseModel):
     definition: str
     organism: str
     author: str
+    accession: str | None = None
 
 
 class DetailFilogenetikSekuens(BaseModel):
