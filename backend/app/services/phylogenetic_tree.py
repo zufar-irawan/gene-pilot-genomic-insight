@@ -15,8 +15,8 @@ from app.services.common.analysis_store import analisis_untuk_hasil, simpan
 from app.services.common.blast import jalankan_blast
 
 # Parameter
-MIN_IDENTITY = 0.80      # minimal 80% identitas HSP
-MIN_COVERAGE = 0.70      # minimal 70% query tercover
+MIN_IDENTITY = 0.80      # minimal kemiripan
+MIN_COVERAGE = 0.70      # minimal total panjang kemiripan
 MAX_EVALUE = 1e-10       # ambang signifikansi statistik
 MAKS_HIT = 20            # maksimal sequence pembanding
 MAKS_PER_SPESIES = 1     # hindari banyak strain yang hampir identik
