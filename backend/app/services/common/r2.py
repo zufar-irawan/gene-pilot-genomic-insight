@@ -58,13 +58,23 @@ def download_file(object_key: str):
 
 def generate_download_url(
     object_key: str,
-    expires_in: int = 3600
+    expires_in: int = 3600,
+    filename: str | None = None,
 ):
+    params = {
+        "Bucket": settings.R2_BUCKET_NAME,
+        "Key": object_key,
+    }
+
+    # Supaya file terunduh dengan nama asli, bukan UUID dari object key.
+    if filename:
+        nama = Path(filename.replace("\\", "/")).name.replace('"', "_")
+        params["ResponseContentDisposition"] = (
+            f'attachment; filename="{nama}"'
+        )
+
     return s3_client.generate_presigned_url(
         "get_object",
-        Params={
-            "Bucket": settings.R2_BUCKET_NAME,
-            "Key": object_key
-        },
+        Params=params,
         ExpiresIn=expires_in
     )

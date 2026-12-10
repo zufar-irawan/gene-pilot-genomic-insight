@@ -9,6 +9,16 @@ from .analyse import (
     PohonRequest,
 )
 
+from .history import (
+    DetailAnalisisResponse,
+    DetailDeskripsiSekuens,
+    DetailFilogenetik,
+    DetailFilogenetikSekuens,
+    DetailSekuens,
+    RiwayatAnalisisItem,
+    RingkasanSekuens,
+)
+
 from .user import (
     UserRegister,
     UserLogin,
@@ -25,4 +35,11 @@ __all__ = [
     "DeskripsiResponse",
     "LiteraturRequest",
     "PohonRequest",
+    "RiwayatAnalisisItem",
+    "RingkasanSekuens",
+    "DetailAnalisisResponse",
+    "DetailSekuens",
+    "DetailDeskripsiSekuens",
+    "DetailFilogenetik",
+    "DetailFilogenetikSekuens",
 ]

@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from pathlib import Path
+from uuid import UUID
 
 from app.config import settings
 from app import services
@@ -12,8 +13,10 @@ from app.schemas import (
     AnalisisAtgcResponse,
     DeskripsiRequest,
     DeskripsiResponse,
+    DetailAnalisisResponse,
     LiteraturRequest,
     PohonRequest,
+    RiwayatAnalisisItem,
 )
 from app.core.security import get_current_user
 
@@ -147,6 +150,36 @@ def pohon(
         **pohon,
         "analisis_id": analisis.id,
     }
+
+@router.get("/riwayat", response_model=list[RiwayatAnalisisItem])
+def riwayat_analisis(
+    db: Session = Depends(get_db),
+    current_user = Depends(get_current_user),
+):
+    # Hanya analisis milik user yang sedang login.
+    return services.daftar_analisis(db, current_user.id)
+
+
+@router.get(
+    "/riwayat/{analisis_id}",
+    response_model=DetailAnalisisResponse,
+)
+def detail_riwayat_analisis(
+    analisis_id: UUID,
+    db: Session = Depends(get_db),
+    current_user = Depends(get_current_user),
+):
+    analisis = services.detail_analisis(
+        db,
+        analisis_id,
+        current_user.id,
+    )
+
+    detail = DetailAnalisisResponse.model_validate(analisis)
+    return detail.model_copy(
+        update={"download_url": services.buat_download_url(analisis)}
+    )
+
 
 @router.post("/literatur")
 def literatur(payload: LiteraturRequest):
