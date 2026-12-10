@@ -24,12 +24,15 @@ registrasi mandiri).
 ## Alur integrasi
 
 Setelah file FASTA diunggah, frontend memanggil service backend secara berurutan
-dan menampilkan animasi loading per tahap:
+sampai deskripsi, lalu pohon dan literatur dijalankan **paralel** agar tidak
+saling menunggu. Setiap tahap punya animasi loading sendiri:
 
 1. `POST /analyse/analisis_atgc` — komposisi ATGC/GC dan penyimpanan analisis.
 2. `POST /analyse/deskripsi` — BLAST + anotasi GenBank (menyimpan accession).
 3. `POST /analyse/pohon` — MAFFT + IQ-TREE, dirender dengan D3.js.
 4. `POST /analyse/literatur` — pencarian PubMed.
+
+Langkah 3 dan 4 dimulai bersamaan setelah langkah 2 selesai.
 
 Membuka analisis dari riwayat akan memuat ulang literatur terbaru memakai
 `accession` yang tersimpan. Riwayat diambil dari `GET /analyse/riwayat`.

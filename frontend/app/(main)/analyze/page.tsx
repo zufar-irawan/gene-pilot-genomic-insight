@@ -109,7 +109,7 @@ export default function AnalyzePage() {
                         {busy ? 'Menjalankan pipeline…' : 'Start Analysis →'}
                     </button>
                     <p className="mono" style={{ marginTop: 10 }}>
-                        Pipeline: ATGC → Deskripsi → Pohon → Literatur
+                        Pipeline: ATGC → Deskripsi → Pohon + Literatur (paralel)
                     </p>
                 </div>
             </div>

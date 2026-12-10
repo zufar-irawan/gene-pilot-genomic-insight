@@ -13,7 +13,6 @@ export default function AnalysesList() {
     const [page, setPage] = useState(1);
     const [query, setQuery] = useState('');
     const [tick, setTick] = useState(0);
-    const [opening, setOpening] = useState<string | null>(null);
     const [state, setState] = useState<{
         status: 'loading' | 'done' | 'error';
         items: RiwayatItem[];
@@ -64,16 +63,10 @@ export default function AnalysesList() {
     const currentPage = Math.min(page, pages);
     const visible = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
-    const reopen = async (id: string) => {
-        setOpening(id);
-        try {
-            await loadSaved(id);
-            router.push('/results');
-        } catch (error) {
-            alert(error instanceof Error ? error.message : 'Gagal membuka analisis');
-        } finally {
-            setOpening(null);
-        }
+    const reopen = (id: string) => {
+        // Navigasi langsung; detail dan literatur dimuat asinkron di /results.
+        void loadSaved(id);
+        router.push('/results');
     };
 
     return (
@@ -139,16 +132,9 @@ export default function AnalysesList() {
                         </div>
                         <button
                             className="p"
-                            onClick={() => void reopen(item.id)}
-                            disabled={!!opening}
+                            onClick={() => reopen(item.id)}
                         >
-                            {opening === item.id ? (
-                                <>
-                                    <span className="spinner xs" aria-hidden="true" /> Membuka…
-                                </>
-                            ) : (
-                                'Reopen Analysis →'
-                            )}
+                            Reopen Analysis →
                         </button>
                     </div>
                 ))}

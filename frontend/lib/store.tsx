@@ -31,6 +31,9 @@ interface UploadState {
 interface State {
     ready: boolean;
     user: User | null;
+    /** True saat detail analisis tersimpan sedang diambil dari database. */
+    historyLoading: boolean;
+    historyError: string | null;
     fileName: string;
     analysisId: string | null;
     upload: UploadState;
@@ -52,6 +55,8 @@ const noUpload: UploadState = {
 const initial: State = {
     ready: false,
     user: null,
+    historyLoading: false,
+    historyError: null,
     fileName: '',
     analysisId: null,
     upload: noUpload,
@@ -238,10 +243,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
             setStage('deskripsi', { status: 'done', data: deskripsi, error: null });
         }
 
-        if (from !== 'literatur') {
+        /**
+         * Pohon dan literatur dijalankan bersamaan setelah deskripsi selesai.
+         * Keduanya punya status loading sendiri sehingga tidak saling menunggu.
+         */
+        const jalankanPohon = async () => {
             if (!atgc || !deskripsi) {
                 fail('pohon', new Error('Data deskripsi belum tersedia untuk membangun pohon.'));
-                stop();
                 return;
             }
 
@@ -253,48 +261,83 @@ export function AppProvider({ children }: { children: ReactNode }) {
                     blast_records: deskripsi.Blast_Record,
                 });
                 if (result.error) throw new Error(result.error);
-                if (!alive()) return;
-                setStage('pohon', { status: 'done', data: result, error: null });
+                if (alive()) {
+                    setStage('pohon', { status: 'done', data: result, error: null });
+                }
             } catch (error) {
                 // Pohon gagal tidak menghentikan pencarian literatur.
-                fail('pohon', error);
-                if (!alive()) return;
+                if (alive()) fail('pohon', error);
             }
-        }
+        };
 
-        if (!deskripsi) {
-            fail('literatur', new Error('Data deskripsi belum tersedia untuk mencari literatur.'));
-            stop();
-            return;
-        }
+        const jalankanLiteratur = async () => {
+            if (!deskripsi) {
+                fail('literatur', new Error('Data deskripsi belum tersedia untuk mencari literatur.'));
+                return;
+            }
 
-        setStage('literatur', { status: 'loading', data: null, error: null });
-        try {
-            const result = await api.literatur({
-                blast_records: deskripsi.Blast_Record,
-                accession: deskripsi.Accession,
-                definition: deskripsi.Definition,
-                organism: deskripsi.Organism,
-                analisis_id: analysisId ?? atgc?.analisis_id,
-            });
-            if (!alive()) return;
-            setStage('literatur', { status: 'done', data: result, error: null });
-        } catch (error) {
-            fail('literatur', error);
-            stop();
-            return;
-        }
+            setStage('literatur', { status: 'loading', data: null, error: null });
+            try {
+                const result = await api.literatur({
+                    blast_records: deskripsi.Blast_Record,
+                    accession: deskripsi.Accession,
+                    definition: deskripsi.Definition,
+                    organism: deskripsi.Organism,
+                    analisis_id: analysisId ?? atgc?.analisis_id,
+                });
+                if (alive()) {
+                    setStage('literatur', { status: 'done', data: result, error: null });
+                }
+            } catch (error) {
+                if (alive()) fail('literatur', error);
+            }
+        };
 
+        const tugas: Promise<void>[] = [];
+
+        // Retry yang ditargetkan: literatur hanya mengulang literatur,
+        // pohon hanya mengulang pohon. Pipeline normal menjalankan keduanya
+        // secara paralel setelah deskripsi selesai.
+        if (from !== 'literatur') tugas.push(jalankanPohon());
+        if (from !== 'pohon') tugas.push(jalankanLiteratur());
+
+        await Promise.allSettled(tugas);
         stop();
     }, []);
 
-    /** Memuat riwayat lalu WAJIB meminta ulang literatur terbaru. */
+    /**
+     * Muat analisis tersimpan. Data yang sudah ada di database (ATGC,
+     * deskripsi, pohon) langsung ditampilkan, lalu literatur diminta ulang
+     * di latar belakang tanpa menahan navigasi.
+     */
     const loadSaved = useCallback(async (id: string) => {
-        const api = await getApi();
         const runId = ++runRef.current;
         const alive = () => runRef.current === runId;
 
-        const detail: DetailAnalisis = await api.detail(id);
+        // Animasi loading di halaman hasil selagi detail diambil dari database.
+        setState((prev) => ({
+            ...prev,
+            historyLoading: true,
+            historyError: null,
+            running: true,
+        }));
+
+        const api = await getApi();
+
+        let detail: DetailAnalisis;
+        try {
+            detail = await api.detail(id);
+        } catch (error) {
+            if (!alive()) return;
+            setState((prev) => ({
+                ...prev,
+                historyLoading: false,
+                historyError: msg(error),
+                running: false,
+            }));
+            return;
+        }
+
         if (!alive()) return;
 
         const atgc: AnalisisAtgcResult | null = detail.sekuens
@@ -350,6 +393,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setState((prev) => ({
             ...prev,
             ready: true,
+            historyLoading: false,
+            historyError: null,
             fileName: detail.filename ?? '',
             analysisId: detail.id,
             upload: {
@@ -386,27 +431,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
             return;
         }
 
-        try {
-            const literatur = await api.literatur({
-                accession,
-                definition: detail.deskripsi_sekuens?.definition,
-                organism: detail.deskripsi_sekuens?.organism,
-                analisis_id: detail.id,
-            });
-            if (!alive()) return;
-            setState((prev) => ({
-                ...prev,
-                literatur: { status: 'done', data: literatur, error: null },
-                running: false,
-            }));
-        } catch (error) {
-            if (!alive()) return;
-            setState((prev) => ({
-                ...prev,
-                literatur: { status: 'error', data: null, error: msg(error) },
-                running: false,
-            }));
-        }
+        // Literatur berjalan di latar belakang: data lain sudah tampil dan
+        // pengguna tidak perlu menunggu PubMed untuk melihat hasil tersimpan.
+        void (async () => {
+            try {
+                const literatur = await api.literatur({
+                    accession,
+                    definition: detail.deskripsi_sekuens?.definition,
+                    organism: detail.deskripsi_sekuens?.organism,
+                    analisis_id: detail.id,
+                });
+                if (!alive()) return;
+                setState((prev) => ({
+                    ...prev,
+                    literatur: { status: 'done', data: literatur, error: null },
+                    running: false,
+                }));
+            } catch (error) {
+                if (!alive()) return;
+                setState((prev) => ({
+                    ...prev,
+                    literatur: { status: 'error', data: null, error: msg(error) },
+                    running: false,
+                }));
+            }
+        })();
     }, []);
 
     const value: Ctx = {
@@ -490,6 +539,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
                     },
                     fileName: file.name,
                     analysisId: null,
+                    historyLoading: false,
+                    historyError: null,
                     atgc: none(),
                     deskripsi: none(),
                     pohon: none(),
@@ -515,6 +566,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 upload: noUpload,
                 fileName: '',
                 analysisId: null,
+                historyLoading: false,
+                historyError: null,
                 atgc: none(),
                 deskripsi: none(),
                 pohon: none(),
@@ -532,6 +585,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             patch({
                 fileName: file.name,
                 analysisId: null,
+                historyLoading: false,
+                historyError: null,
                 upload: {
                     status: 'uploading',
                     file,

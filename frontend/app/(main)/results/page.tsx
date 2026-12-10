@@ -109,6 +109,33 @@ export default function ResultsPage() {
     const router = useRouter();
     const { atgc, deskripsi, pohon, literatur, fileName, upload, analysisId } = app;
 
+    if (app.historyLoading) {
+        return (
+            <div className="card loading-box" role="status" aria-live="polite">
+                <div className="spinner" aria-hidden="true" />
+                <div>
+                    <b>Memuat analisis tersimpan…</b>
+                    <div className="mono" style={{ marginTop: 2 }}>
+                        Data dari database akan langsung ditampilkan begitu siap.
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    if (app.historyError) {
+        return (
+            <div className="card">
+                <div className="err" role="alert">
+                    <span>{app.historyError}</span>
+                    <button onClick={() => router.push('/analyses')}>
+                        Kembali ke riwayat
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
     if (atgc.status === 'idle' && !fileName && !app.running) {
         return (
             <div className="card empty">
